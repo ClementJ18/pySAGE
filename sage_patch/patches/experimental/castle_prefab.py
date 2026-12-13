@@ -1,6 +1,7 @@
 """Script-selected CastleBehavior prefabs; stock unpack rules and retail actions stay intact.
 
-The two unused template slots are registered in the engine. CommandButton selection travels
+The two actions take the unused template slots 227 and 343 through the script action framework
+(`..utils.script_actions`), in both the engine and the editor. CommandButton selection travels
 through the stock message stream, with an optional typed payload.
 Derivation and phase-one limitations: ../../docs/castle-prefab.md.
 """
@@ -52,8 +53,6 @@ from ...addresses import (
     SCRIPT_ACTION_JUMP_TABLE,
     SCRIPT_ACTION_PARAM_ARRAY,
     SCRIPT_ACTION_PARAM_COUNT,
-    SCRIPT_ACTION_TEMPLATE_INIT,
-    SCRIPT_ACTION_TEMPLATE_LAST_SET,
     SCRIPT_NAMED_BASE_START_UNPACK_CALL,
     SCRIPT_NAMED_BASE_UNPACK,
     SCRIPT_PARAMETER_STRING,
@@ -63,9 +62,6 @@ from ...addresses import (
     THE_MESSAGE_STREAM,
     THE_NAME_KEY_GENERATOR,
     THE_SCRIPT_ENGINE,
-    WORLDBUILDER_ASCIISTRING_SET,
-    WORLDBUILDER_SCRIPT_ACTION_TEMPLATE_LAST_SET,
-    WORLDBUILDER_SCRIPT_ACTION_TEMPLATES_INIT,
 )
 from ...asm import JA, JAE, JB, JE, JNE, Asm
 from ...patcher import Patch
@@ -80,6 +76,14 @@ from ...utils import (
 )
 from ..utils.field_tables import Entry, entries_before, read_field_table, resolve_table
 from ..utils.name_tables import read_cstring
+from ..utils.script_actions import (
+    ScriptActionSpec,
+    ScriptActionWorldbuilderPatch,
+    build_action_section,
+    catalogue_rows,
+    install_actions,
+    verify_actions,
+)
 
 __all__ = ["CastlePrefabPatch", "CastlePrefabCommandButtonPatch", "CastlePrefabWorldbuilderPatch"]
 
@@ -105,11 +109,6 @@ HOOKS = {
     CASTLE_BEHAVIOR_UNPACK: (bytes.fromhex("b8ae55b900"), "unpack", False),
     CASTLE_BEHAVIOR_UNPACK_EPILOGUE: (bytes.fromhex("8b4df45e5b"), "complete", False),
     CASTLE_BEHAVIOR_DESTRUCTOR: (bytes.fromhex("b86854b900"), "destroy", False),
-    SCRIPT_ACTION_TEMPLATE_LAST_SET: (
-        call_rel32(SCRIPT_ACTION_TEMPLATE_LAST_SET, SCRIPT_TEMPLATE_STRING_SET),
-        "register",
-        True,
-    ),
 }
 ANCHORS = {
     SCRIPT_NAMED_BASE_UNPACK: bytes.fromhex("558bec8b0dac3bde00"),
@@ -119,8 +118,6 @@ ANCHORS = {
     CASTLE_BEHAVIOR_UNPACK + 5: bytes.fromhex("e87c102a005153568bf18b5e08"),
     CASTLE_BEHAVIOR_UNPACK_EPILOGUE + 5: bytes.fromhex("64890d00000000c9c20400"),
     CASTLE_BEHAVIOR_DESTRUCTOR + 5: bytes.fromhex("e83f242a0051568bf18975f0"),
-    SCRIPT_ACTION_TEMPLATE_INIT: bytes.fromhex("535556578bf1"),
-    SCRIPT_ACTION_TEMPLATE_LAST_SET + 5: bytes.fromhex("5f5e5d5bc3"),
     SCRIPT_ACTION_EPILOGUE: bytes.fromhex("8b4df45f5e"),
     SCRIPT_RESOLVE_UNIT_PARAMETER: bytes.fromhex("558bec568b75088b4624"),
     NAME_KEY_FROM_STRING: bytes.fromhex("8b4424048b0085c0"),
@@ -131,12 +128,6 @@ ANCHORS = {
     SCRIPT_ACTION_JUMP_TABLE + 381 * 4: u32(0x007CE925),
     SCRIPT_ACTION_JUMP_TABLE + 493 * 4: u32(0x007CE928),
     **{va: call_rel32(va, CASTLE_BEHAVIOR_PREFAB_RESOLVER) for va in CASTLE_PREFAB_RESOLVER_USES},
-}
-WB_HOOK = WORLDBUILDER_SCRIPT_ACTION_TEMPLATE_LAST_SET
-WB_STOCK = call_rel32(WB_HOOK, WORLDBUILDER_ASCIISTRING_SET)
-WB_ANCHORS = {
-    WORLDBUILDER_SCRIPT_ACTION_TEMPLATES_INIT: bytes.fromhex("558bec83ec08894df8"),
-    WB_HOOK + 5: bytes.fromhex("8be55dc3"),
 }
 
 
@@ -151,59 +142,41 @@ def _slot_va(action_id: int) -> int:
     return SCRIPT_ACTION_JUMP_TABLE + action_id * 4
 
 
-def _strings() -> tuple[bytes, list[dict[int, int]]]:
-    blob = bytearray()
-    records: list[dict[int, int]] = []
-    for name, free in zip(ACTION_NAMES, (False, True), strict=True):
-        fields = {
-            0x0C: name,
-            0x04: "Base/Unpack a base using a specific castle prefab"
+def _specs() -> tuple[ScriptActionSpec, ...]:
+    # The third argument may arrive as SCRIPT_NAME (2) from external map editors; both tags carry
+    # the same AsciiString, and the body checks that itself, so the generated guard is off.
+    return tuple(
+        ScriptActionSpec(
+            action_id=action_id,
+            name=name,
+            ui_name="Base/Unpack a base using a specific castle prefab"
             + (" for free" if free else ""),
-            0x18: "Unpack castle ",
-            0x1C: " as reference ",
-            0x20: " using registered prefab ",
-            0x24: " immediately for free" if free else " with normal faction rules",
-        }
-        record: dict[int, int] = {}
-        for off, text in fields.items():
-            record[off] = len(blob)
-            blob.extend(text.encode("ascii") + b"\0")
-        records.append(record)
-    return bytes(blob), records
+            sentence=(
+                "Unpack castle ",
+                " as reference ",
+                " using registered prefab ",
+                " immediately for free" if free else " with normal faction rules",
+            ),
+            parameters=PARAMETER_TYPES,
+            body=label,
+            flags=3,
+            guard=False,
+            owner="castle-prefab",
+        )
+        for action_id, name, free, label in zip(
+            ACTION_IDS, ACTION_NAMES, (False, True), ("normal", "free"), strict=True
+        )
+    )
 
 
-def _emit(base_va: int, *, worldbuilder: bool = False) -> Asm:
+SPECS = _specs()
+
+
+def _emit(base_va: int) -> Asm:
+    """The patch's own code, which `build_action_section` puts first in the cave: the override
+    state at fixed offsets from the base, then the runtime. Its labels are the cave's."""
     a = Asm(base_va)
-    if not worldbuilder:
-        a.emit(bytes(CODE_OFF))
-    a.label("register")
-    setter = WORLDBUILDER_ASCIISTRING_SET if worldbuilder else SCRIPT_TEMPLATE_STRING_SET
-    a.emit(b"\xff\x74\x24\x04")  # forward the caller's literal below our return address
-    a.call_absolute(setter)  # replay the initializer's final string assignment
-    a.emit(0x9C, 0x60)  # preserve initializer registers and flags
-    if worldbuilder:
-        a.emit(b"\x8b\x75\xf8")  # its debug frame retains the template owner
-    # Strings follow code, so one fixed-width placeholder is patched after their label exists.
-    string_fixups: list[tuple[int, int]] = []
-    _, records = _strings()
-    for action_id, fields in zip(ACTION_IDS, records, strict=True):
-        record_off = 0x20 + action_id * 0x80
-        values = {0: 3, 0x14: 4, 0x48: 3}
-        values.update({0x4C + i * 4: kind for i, kind in enumerate(PARAMETER_TYPES)})
-        for off, value in values.items():
-            a.emit(b"\xc7\x86", u32(record_off + off), u32(value))
-        for off, relative in fields.items():
-            a.emit(0x68)
-            string_fixups.append((len(a.buf), relative))
-            a.emit(u32(0), b"\x8d\x8e", u32(record_off + off))
-            a.call_absolute(setter)
-    a.emit(0x61, 0x9D, b"\xc2\x04\x00")  # consume the original setter argument
-    if not worldbuilder:
-        _runtime(a, base_va)
-    a.label("strings")
-    a.emit(_strings()[0])
-    for at, off in string_fixups:
-        struct.pack_into("<I", a.buf, at, a.label_va("strings") + off)
+    _emit_into(a)
     return a
 
 
@@ -356,18 +329,19 @@ def _runtime(a: Asm, base: int) -> None:
 
 
 def build_section(base_va: int) -> bytes:
-    return _emit(base_va).finish()
+    return build_action_section(base_va, SPECS, _emit_into).finish()
 
 
-def _replacements(base: int) -> dict[int, bytes]:
-    a = _emit(base)
-    sites = {
+def _emit_into(a: Asm) -> None:
+    a.emit(bytes(CODE_OFF))
+    _runtime(a, a.base_va)
+
+
+def _hook_replacements(a: Asm) -> dict[int, bytes]:
+    return {
         va: (call_rel32 if call else jmp_rel32)(va, a.label_va(label))
         for va, (_, label, call) in HOOKS.items()
     }
-    for action_id, label in zip(ACTION_IDS, ("normal", "free"), strict=True):
-        sites[_slot_va(action_id)] = u32(a.label_va(label))
-    return sites
 
 
 class CastlePrefabPatch(Patch):
@@ -376,30 +350,37 @@ class CastlePrefabPatch(Patch):
     experimental = True
     description = "Add NAMED_BASE_UNPACK_PREFAB[_FREE](castle, reference, prefab) script actions"
 
+    def script_templates(self) -> tuple[dict[str, object], ...]:
+        return catalogue_rows(SPECS)
+
     def apply(self, data: bytearray) -> None:
         stock = {va: entry[0] for va, entry in HOOKS.items()}
-        stock.update({_slot_va(i): u32(SCRIPT_ACTION_EPILOGUE) for i in ACTION_IDS})
-        _check(data, {**ANCHORS, **stock})
-        base = allocate_section(data, SECTION_NAME, build_section, _CHARACTERISTICS)
-        for va, replacement in _replacements(base).items():
+        a = install_actions(
+            data,
+            section_name=SECTION_NAME,
+            specs=SPECS,
+            emit_bodies=_emit_into,
+            characteristics=_CHARACTERISTICS,
+            note=self.name,
+            anchors={**ANCHORS, **stock},
+        )
+        for va, replacement in _hook_replacements(a).items():
             apply_byte_patch(data, file_offset(data, va), stock[va], replacement, self.name)
 
     def verify(self, data: bytes | bytearray) -> list[str]:
-        located = find_section(data, SECTION_NAME)
-        if located is None:
-            return [f"{SECTION_NAME} section is absent"]
-        base, off, _ = located
+        problems, a = verify_actions(
+            data, section_name=SECTION_NAME, specs=SPECS, emit_bodies=_emit_into
+        )
+        if a is None:
+            return problems
         try:
-            _check(data, {**ANCHORS, **_replacements(base)})
+            _check(data, {**ANCHORS, **_hook_replacements(a)})
         except ValueError as exc:
-            return [str(exc)]
-        expected = build_section(base)
-        if bytes(data[off : off + len(expected)]) != expected:
-            return [f"{SECTION_NAME} code or initial state differs"]
-        return []
+            problems.append(str(exc))
+        return problems
 
 
-class CastlePrefabWorldbuilderPatch(Patch):
+class CastlePrefabWorldbuilderPatch(ScriptActionWorldbuilderPatch):
     name = "castle-prefab-wb"
     author = "Ostkannit"
     experimental = True
@@ -407,29 +388,8 @@ class CastlePrefabWorldbuilderPatch(Patch):
         "Worldbuilder.exe (not game.dat): Offer both castle-prefab script actions "
         "with three string fields"
     )
-
-    def apply(self, data: bytearray) -> None:
-        _check(data, {**WB_ANCHORS, WB_HOOK: WB_STOCK})
-        base = allocate_section(
-            data, WB_SECTION_NAME, lambda va: _emit(va, worldbuilder=True).finish(), 0x60000020
-        )
-        apply_byte_patch(
-            data, file_offset(data, WB_HOOK), WB_STOCK, call_rel32(WB_HOOK, base), self.name
-        )
-
-    def verify(self, data: bytes | bytearray) -> list[str]:
-        located = find_section(data, WB_SECTION_NAME)
-        if located is None:
-            return [f"{WB_SECTION_NAME} section is absent"]
-        base, off, _ = located
-        try:
-            _check(data, {**WB_ANCHORS, WB_HOOK: call_rel32(WB_HOOK, base)})
-        except ValueError as exc:
-            return [str(exc)]
-        expected = _emit(base, worldbuilder=True).finish()
-        if bytes(data[off : off + len(expected)]) != expected:
-            return [f"{WB_SECTION_NAME} code differs"]
-        return []
+    section_name = WB_SECTION_NAME
+    actions = SPECS
 
 
 # Fixed-size load-time config; the simulation override itself remains in .cstpre.

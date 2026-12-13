@@ -7,6 +7,7 @@ import sys
 import traceback
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from types import TracebackType
 
 from PyQt6.QtCore import QEvent, QObject, QStringListModel, Qt, QThread, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QDesktopServices, QIcon, QImage, QPixmap
@@ -47,6 +48,7 @@ __all__ = [
     "CopyableLabel",
     "getting_started_dialog",
     "ignore_wheel_on_inputs",
+    "install_crash_handler",
     "make_completer",
     "pil_to_pixmap",
     "report_bug_dialog",
@@ -390,18 +392,74 @@ def ignore_wheel_on_inputs(app: QApplication) -> None:
         app.installEventFilter(_WheelGuard(app))
 
 
+def install_crash_handler(app: str, *, issues_url: str = ISSUES_URL) -> None:
+    """Show any exception that escapes a Qt callback as a crash report instead of letting
+    PyQt abort the process. The report carries the traceback and, when the window in front has
+    a `bug_report_state()` method, what it was doing. The app keeps running after the dialog
+    closes. A hook the app already installed is left in place."""
+    if sys.excepthook is not sys.__excepthook__:
+        return
+    reporting = False
+
+    def report(kind: type[BaseException], error: BaseException, trace: TracebackType | None):
+        nonlocal reporting
+        text = "".join(traceback.format_exception(kind, error, trace))
+        sys.stderr.write(text)
+        # An error raised while the report is open (or by building it) goes to stderr only,
+        # rather than stacking dialogs.
+        if reporting or QApplication.instance() is None:
+            return
+        reporting = True
+        try:
+            window = QApplication.activeWindow()
+            if not isinstance(window, QMainWindow):
+                window = next(
+                    (w for w in QApplication.topLevelWidgets() if isinstance(w, QMainWindow)),
+                    None,
+                )
+            extra: Mapping[str, str] | None = None
+            state = getattr(window, "bug_report_state", None)
+            if state is not None:
+                try:
+                    extra = state()
+                except Exception as state_error:  # noqa: BLE001 - report what there is
+                    extra = {"State": f"could not be read: {state_error!r}"}
+            body = report_text(
+                app,
+                extra=extra,
+                details=text,
+                description="The app hit an error it did not expect. What were you doing?",
+            )
+            dialog = report_bug_dialog(
+                window,
+                app=app,
+                text=body,
+                headline=f"{app} hit an error. It is still running, but save your work.",
+                issues_url=issues_url,
+            )
+            dialog.setWindowTitle(f"{app} - crash report")
+            dialog.exec()
+        finally:
+            reporting = False
+
+    sys.excepthook = report
+
+
 def run_app(
     window_factory,
     *,
     icon_file: str | None = None,
     anchor: str | None = None,
     app_name: str | None = None,
+    issues_url: str = ISSUES_URL,
 ) -> None:
     """Boot a QApplication with the shared dark theme and bundled window icon, show the
     window `window_factory()` builds, and run the event loop until exit. `anchor` is the app
     module's `__file__` (for `resource_path`); `app_name`, if given, sets the application name.
-    An app that ships no icon of its own passes neither and keeps the platform default."""
+    An app that ships no icon of its own passes neither and keeps the platform default.
+    Unhandled exceptions open a crash report (`install_crash_handler`) filed to `issues_url`."""
     app = QApplication(sys.argv)
+    install_crash_handler(app_name or Path(sys.argv[0]).stem, issues_url=issues_url)
     ignore_wheel_on_inputs(app)
     if app_name is not None:
         app.setApplicationName(app_name)

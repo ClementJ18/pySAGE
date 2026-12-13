@@ -157,6 +157,30 @@ __all__ = [
     "BODY_GET_LAST_DAMAGE_INFO_SLOT",
     "BODY_GET_MAX_HEALTH_SLOT",
     "CASTLE_BEHAVIOR_DESTRUCTOR",
+    "CASTLE_BEHAVIOR_ON_STRUCTURE_BUILT",
+    "CASTLE_BEHAVIOR_HELD_PRICE",
+    "CASTLE_BEHAVIOR_EXPLICIT_BUILT",
+    "CASTLE_BEHAVIOR_EXPLICIT_BUILT_BYTES",
+    "CASTLE_BEHAVIOR_EXPLICIT_BUILT_RESUME",
+    "OBJECT_PRICE_PAID",
+    "OBJECT_WAS_DAMAGED_WITHIN",
+    "BUILD_ASSISTANT_SELL_OBJECT",
+    "BUILD_ASSISTANT_SELL_OBJECT_SLOT",
+    "OBJECT_SCORE_THE_KILL",
+    "OBJECT_AWARD_KILL_EXPERIENCE",
+    "SCORE_THE_KILL_SHARE",
+    "SCORE_THE_KILL_SHARE_BYTES",
+    "SCORE_THE_KILL_SHARE_RESUME",
+    "SCORE_THE_KILL_RIDER_CALLBACK",
+    "SCORE_THE_KILL_RIDER_CALLBACK_BYTES",
+    "SCORE_THE_KILL_RIDER_PUSH",
+    "SELL_LIST_SCORE_DAMAGE_GATE",
+    "SELL_LIST_SCORE_DAMAGE_GATE_BYTES",
+    "SELL_LIST_SCORE_WINDOW",
+    "SELL_LIST_SCORE_WINDOW_BYTES",
+    "SELL_LIST_SCORE_CALL",
+    "SELL_LIST_SCORE_CALL_BYTES",
+    "SELL_LIST_SCORE_RESUME",
     "CASTLE_BEHAVIOR_FACTION_PREFAB",
     "CASTLE_BEHAVIOR_NAME_STRING",
     "CASTLE_BEHAVIOR_PREFAB_RESOLVER",
@@ -523,6 +547,32 @@ __all__ = [
     "PASSIVE_AREA_EFFECT_UPDATE_VTABLE",
     "PATHFINDER_IN_AI",
     "PATHFINDER_WALL_HEIGHTS",
+    "PATHFINDER_ADJUST_TO_NEAREST_GROUND_CELL",
+    "PATHFINDER_ADJUST_TO_NEAREST_GROUND_CELL_ENTRY",
+    "PATHFINDER_CELL_IS_VALID",
+    "PATHFINDER_CELL_IS_VALID_ENTRY",
+    "IS_WALL_LAYER",
+    "IS_WALL_LAYER_ENTRY",
+    "VALID_MOVEMENT_WALL_LAYER_TEST",
+    "VALID_MOVEMENT_WALL_LAYER_TEST_BYTES",
+    "VALID_MOVEMENT_WALL_CELL",
+    "VALID_MOVEMENT_WALL_CELL_BYTES",
+    "VALID_MOVEMENT_INVALID",
+    "VALID_MOVEMENT_INVALID_BYTES",
+    "VALID_MOVEMENT_GROUND",
+    "VALID_MOVEMENT_GROUND_BYTES",
+    "PATHFINDER_GET_CELL",
+    "PATHFINDER_GET_CELL_ENTRY",
+    "LOCOMOTOR_APPLY_TRANSFORM",
+    "LOCOMOTOR_APPLY_TRANSFORM_BYTES",
+    "LOCOMOTOR_APPLY_TRANSFORM_RESUME",
+    "LOCOMOTOR_APPLY_TRANSFORM_RESUME_BYTES",
+    "LOCOMOTOR_TRANSFORM",
+    "OBJECT_SET_TRANSFORM_MATRIX",
+    "OBJECT_SET_TRANSFORM_MATRIX_ENTRY",
+    "OBJECT_LAYER",
+    "KINDOF_SIEGE_TOWER_BYTE",
+    "KINDOF_SIEGE_TOWER_MASK",
     "PHYSICS_LAYER_SET_CALL",
     "PHYSICS_LAYER_SET_CALL_ENTRY",
     "SELF_BUILD_HEAL_ANCHOR",
@@ -819,6 +869,59 @@ THING_TEMPLATE_COPY_CALL = 0x006D2781
 THING_TEMPLATE_COPY_CALL_BYTES = bytes.fromhex("e8faf5ffff")
 PATHFINDER_IN_AI = 0x10
 PATHFINDER_WALL_HEIGHTS = 0x1BE78
+#: `Pathfinder::adjustToNearestGroundCell(Coord3D *pos)` - `__thiscall` on the `Pathfinder`,
+#: `ret 4`, `al` true when found. Spirals out from `pos`'s cell (`0x006EC2AF`, at most `AIData`
+#: `MaxCellsAdjustToNearestGroundCell`) to the nearest ground cell whose layer field is 1 - cell
+#: type is not tested - and rewrites `pos` to `(cell * 10 + 1.0, ..., ground height)`. No caller
+#: in the stock image.
+PATHFINDER_ADJUST_TO_NEAREST_GROUND_CELL = 0x006EF0C1
+PATHFINDER_ADJUST_TO_NEAREST_GROUND_CELL_ENTRY = bytes.fromhex("558bec83ec1056")
+#: The cell test `Pathfinder::adjustToNearestValidCell` (`0x006EF173`) searches with -
+#: `__thiscall`, `ecx` a pointer to a slot holding the `Pathfinder *`, `(cellX, cellY)`, `ret 8`.
+#: False for a ground cell with bit 18 set or of type 1, 2, 4 or 5 (water, cliff, obstacle,
+#: impassable); the layer is not tested.
+PATHFINDER_CELL_IS_VALID = 0x006E88B1
+PATHFINDER_CELL_IS_VALID_ENTRY = bytes.fromhex("ff7424088b09ff742408")
+#: `isWallLayer(layer)` - cdecl, `al` true for 0x11..0x40.
+IS_WALL_LAYER = 0x006E82B3
+IS_WALL_LAYER_ENTRY = bytes.fromhex("837c240411")
+#: `Pathfinder::validMovementPosition(const Coord3D *pos, layer, surfaces, Object *obj)` at
+#: `0x006EA4E7` (`__thiscall`, `ret 0x10`, `ebp` frame, `esi` the cell under `pos` on `layer`).
+#: `..._WALL_LAYER_TEST` is `push [ebp+0xc]; call isWallLayer` (8 bytes, then `test al,al; pop
+#: ecx; je ..._GROUND`). For a wall layer, `..._WALL_CELL` refuses a cell stamped with another
+#: layer; `..._INVALID` is `xor al, al` (not valid), `..._GROUND` the surface checks. A ground
+#: object on a cell stamped with a wall layer passes: the wall's cells are clear on the ground grid.
+VALID_MOVEMENT_WALL_LAYER_TEST = 0x006EA52E
+VALID_MOVEMENT_WALL_LAYER_TEST_BYTES = bytes.fromhex("ff750ce87dddffff")
+VALID_MOVEMENT_WALL_CELL = 0x006EA53B
+VALID_MOVEMENT_WALL_CELL_BYTES = bytes.fromhex("8b460c")
+VALID_MOVEMENT_INVALID = 0x006EA549
+VALID_MOVEMENT_INVALID_BYTES = bytes.fromhex("32c0")
+VALID_MOVEMENT_GROUND = 0x006EA54D
+VALID_MOVEMENT_GROUND_BYTES = bytes.fromhex("5357")
+#: `Pathfinder::getCell(layer, cellX, cellY)` - `__thiscall` on the `Pathfinder`, `ret 0xC`, the
+#: `PathfindCell *` or null off the grid. `validMovementPosition` feeds it `trunc(x * 0.1)`.
+PATHFINDER_GET_CELL = 0x005E2E9C
+PATHFINDER_GET_CELL_ENTRY = bytes.fromhex("5356578b7c2414")
+#: Where a locomotor's move (`0x005E8F80` region, `esi` the `Object`, `edi` the `Locomotor`)
+#: writes its result: `lea eax, [edi+0x68]; push eax; mov ecx, esi; call setTransformMatrix`,
+#: resuming at `..._RESUME`. The locomotor integrates its own matrix at `Locomotor+0x68`, so
+#: anything else that moves the object in that frame is overwritten here.
+LOCOMOTOR_APPLY_TRANSFORM = 0x005E91A1
+LOCOMOTOR_APPLY_TRANSFORM_BYTES = bytes.fromhex("8d4768508bcee8ca281200")
+LOCOMOTOR_APPLY_TRANSFORM_RESUME = 0x005E91AC
+LOCOMOTOR_APPLY_TRANSFORM_RESUME_BYTES = bytes.fromhex("c6879900000000")
+#: `Locomotor` offset of that matrix (3x4, row-major: translation at `+0xC`, `+0x1C`, `+0x2C`).
+LOCOMOTOR_TRANSFORM = 0x68
+#: `Object::setTransformMatrix(const Matrix3D *)` - `__thiscall`, `ret 4`. Copies the matrix to
+#: `Object+0x08` and its translation to the position at `Object+0x38`.
+OBJECT_SET_TRANSFORM_MATRIX = 0x0070BA76
+OBJECT_SET_TRANSFORM_MATRIX_ENTRY = bytes.fromhex("558bec83ec40")
+#: `Object` offset of its pathfind layer (`Object::setLayer` writes it at `0x0068BBCE`).
+OBJECT_LAYER = 0x428
+#: `SIEGE_TOWER` is `KindOf` index 93 - bit `0x20` of the byte at `THING_TEMPLATE_KINDOF + 11`.
+KINDOF_SIEGE_TOWER_BYTE = 0x113
+KINDOF_SIEGE_TOWER_MASK = 0x20
 #: `Object`'s world z. The transform's translation row; `+0x38`/`+0x3C`/`+0x40` is the
 #: `Coord3D` the pathfinder reads at `0x006F0762`.
 OBJECT_POSITION_Z = 0x40
@@ -2286,6 +2389,62 @@ CASTLE_BEHAVIOR_FACTION_PREFAB = 0x00798F70
 CASTLE_PREFAB_RESOLVER_USES = (0x0079B892, 0x0079B918)
 CASTLE_BEHAVIOR_UNPACK_EPILOGUE = 0x0079C16D
 CASTLE_BEHAVIOR_DESTRUCTOR = 0x0079AAA7
+#: `CastleBehavior::onStructureBuilt(Object *)`, `__thiscall`, `ret 4`: stamps the member's
+#: `CastleMemberBehavior`, and for a `CASTLE_KEEP` moves the held unpack price (`+0x4C`) to the
+#: keep's `Object+0x33C` when the keep has none (`0x0079ACDE`), then zeroes `+0x4C`.
+CASTLE_BEHAVIOR_ON_STRUCTURE_BUILT = 0x0079AC19
+#: The price the last unpack withdrew, a `Real` on the module: written by the explicit charge
+#: (`0x00797B5A`, the named template's `calcCostToBuild`) and the faction charge (`0x007990BB`,
+#: `CastleToUnpackForFaction`'s cost), zeroed by `startUnpack` (`0x0079C1A4`).
+CASTLE_BEHAVIOR_HELD_PRICE = 0x4C
+#: `CastleBehavior`'s explicit build (`0x0079B98B`, `CASTLE_UNPACK_EXPLICIT_OBJECT`): after creating
+#: the object (`esi`, the module in `edi`) it hands it to `onStructureBuilt`: `push esi` /
+#: `mov ecx, edi` / `call onStructureBuilt`. Only a keep takes the held price there.
+CASTLE_BEHAVIOR_EXPLICIT_BUILT = 0x0079B9C5
+CASTLE_BEHAVIOR_EXPLICIT_BUILT_BYTES = bytes.fromhex("568bcfe84cf2ffff")
+CASTLE_BEHAVIOR_EXPLICIT_BUILT_RESUME = 0x0079B9CD
+#: `Object+0x33C`, a `Real`: what the structure cost its builder. `BuildAssistant` writes the
+#: template's `calcCostToBuild` there (`0x007954FE`); the construction cancel refunds it whole
+#: (`0x0077B229`) and the sell list prices a sale off it when the template has no `RefundValue`.
+OBJECT_PRICE_PAID = 0x33C
+#: `Object::wasDamagedWithin(ObjectID *attacker, UnsignedInt seconds)`, `__thiscall`, `ret 8`, `al`
+#: the answer: the body's last-damage frame plus `seconds * LOGIC_FRAMES_PER_SECOND` is not yet
+#: past. Writes the attacker through the pointer when it answers yes, so it must be valid.
+OBJECT_WAS_DAMAGED_WITHIN = 0x0068C933
+#: `BuildAssistant::sellObject(Object *)`, `__thiscall`, `ret 4`, reached only through its vtable
+#: slot. Refuses a dead, unsellable, `UNDER_CONSTRUCTION` or already listed object; otherwise sets
+#: the construction percent, `SOLD`, cancels production and queues the sale.
+BUILD_ASSISTANT_SELL_OBJECT = 0x007966BB
+BUILD_ASSISTANT_SELL_OBJECT_SLOT = 0x00C30844
+#: `Object::scoreTheKill(Object *victim, Int how)`, `__thiscall` on the killer, `ret 8`: walks a
+#: projectile up to its shooter, marks the victim scored (`+0x456`), counts the kill, and pays the
+#: experience through `OBJECT_AWARD_KILL_EXPERIENCE`: to each rider of a container through
+#: `SCORE_THE_KILL_RIDER_CALLBACK`, else to the killer (or the object at its `+0x27C`).
+OBJECT_SCORE_THE_KILL = 0x006955BC
+#: `(Object *victim, Bool evenFromAllies, Real share)`, `__thiscall` on the one paid, `ret 0xC`:
+#: the victim's `ExperienceAward` x `share` x the payee's `EXPERIENCE` modifier.
+OBJECT_AWARD_KILL_EXPERIENCE = 0x00695475
+#: `scoreTheKill`'s own payout loads the share as `fld1 / fstp [esp]`.
+SCORE_THE_KILL_SHARE = 0x006957A3
+SCORE_THE_KILL_SHARE_BYTES = bytes.fromhex("d9e8d91c24")
+SCORE_THE_KILL_SHARE_RESUME = 0x006957A8
+#: The per-rider callback, `cdecl (Object *rider, Object *victim)`, share 1.0 the same way, and
+#: the `push <callback>` that hands it to the container's iterator.
+SCORE_THE_KILL_RIDER_CALLBACK = 0x006955A6
+SCORE_THE_KILL_RIDER_CALLBACK_BYTES = bytes.fromhex("51d9e88b4c2408d91c246a00ff742410e8bafeffffc3")
+SCORE_THE_KILL_RIDER_PUSH = 0x00695781
+#: The sell list's last step (`0x0079468B`), for a structure it is about to kill: if its body's
+#: damage state (slot `+0x24`) is above 1 and `wasDamagedWithin(4 s)` names an attacker that still
+#: exists, `attacker->scoreTheKill(structure, 1)`; otherwise the owner's score keeper counts it
+#: lost. The damage-state gate (`cmp eax, 1 / jle`), the window's `push 4`, and the call
+#: (`push 1 / push esi / mov ecx, eax / call`), after which the step resumes at the kill.
+SELL_LIST_SCORE_DAMAGE_GATE = 0x00794835
+SELL_LIST_SCORE_DAMAGE_GATE_BYTES = bytes.fromhex("83f8017e32")
+SELL_LIST_SCORE_WINDOW = 0x0079483A
+SELL_LIST_SCORE_WINDOW_BYTES = bytes.fromhex("6a04")
+SELL_LIST_SCORE_CALL = 0x00794860
+SELL_LIST_SCORE_CALL_BYTES = bytes.fromhex("6a01568bc8e8520df0ff")
+SELL_LIST_SCORE_RESUME = 0x0079487F
 
 # Several contain modules on one object, derived in `docs/multi-contain.md`. `OBJECT_CONTAIN`
 # holds one of them (the last declared, see `BEHAVIOR_GET_CONTAIN_SLOT`); the slots below are what

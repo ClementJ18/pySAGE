@@ -123,6 +123,22 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "launch does with a mod's apt and language folders. Needs the multi-mod patch",
     )
     group.addoption(
+        "--camera-height",
+        action="store",
+        type=float,
+        default=None,
+        metavar="H",
+        help="where a writable match's camera starts, above the ground (default: the map's own "
+        "maximum)",
+    )
+    group.addoption(
+        "--free-camera",
+        action="store_true",
+        default=False,
+        help="leave a writable match's camera to the player: no start height, no per-frame "
+        "rebuild (for matches played by hand)",
+    )
+    group.addoption(
         "--keep-maps",
         action="store_true",
         help="leave generated maps in the game's map folder instead of removing them, so a "
@@ -339,6 +355,8 @@ def scenario_runner(install: Path, request: pytest.FixtureRequest) -> Iterator[S
             windowed=windowed,
             mod=_mod_trees(request.config, mod or mod_tree),
             engine_args=engine_args,
+            camera_height=request.config.getoption("--camera-height"),
+            free_camera=request.config.getoption("--free-camera"),
         )
 
     yield run
@@ -383,6 +401,8 @@ def map_runner(install: Path, request: pytest.FixtureRequest) -> Iterator[MapRun
             windowed=windowed,
             mod=_mod_trees(request.config, mod or mod_tree),
             engine_args=engine_args,
+            camera_height=request.config.getoption("--camera-height"),
+            free_camera=request.config.getoption("--free-camera"),
         )
 
     yield run
@@ -435,6 +455,8 @@ def user_map_runner(install: Path, request: pytest.FixtureRequest) -> Iterator[M
             windowed=windowed,
             mod=_mod_trees(request.config, mod or mod_tree),
             engine_args=engine_args,
+            camera_height=request.config.getoption("--camera-height"),
+            free_camera=request.config.getoption("--free-camera"),
         )
 
     yield run

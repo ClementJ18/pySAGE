@@ -221,8 +221,12 @@ from sage_worldbuilder.ui.overlays import (
     OverlayPainter,
     arrow_head,
     draw_label,
+    ghost_color,
 )
 from sage_worldbuilder.ui.overlays import CAMERA_PATH as _CAMERA_PATH
+from sage_worldbuilder.ui.overlays import CHOSEN_CAMERA_KEY as _CHOSEN_CAMERA_KEY
+from sage_worldbuilder.ui.overlays import LOOK_AT_PATH as _LOOK_AT_PATH
+from sage_worldbuilder.ui.overlays import LOOK_AT_POINT as _LOOK_AT_POINT
 from sage_worldbuilder.ui.tools import Gesture, Tool
 from sage_worldbuilder.viewport import letterbox_band, safe_frame
 
@@ -727,9 +731,7 @@ def _compile_program(vertex: str, fragment: str) -> int:
 # The camera objects: a camera key, the one the preview looks from, a look-at point, the paths,
 # and the drag handles' three axes.
 _CAMERA_GLYPH = QColor(230, 60, 50)
-_CAMERA_CURRENT = QColor(255, 255, 255)
-_LOOK_AT_POINT = QColor(150, 40, 200)
-_LOOK_AT_PATH = QColor(190, 150, 230, 220)
+_CAMERA_CURRENT = _CHOSEN_CAMERA_KEY
 _HANDLE_COLORS = (QColor(255, 90, 90), QColor(110, 230, 110), QColor(110, 160, 255))
 _HANDLE_HELD = QColor(255, 230, 120)
 _PREVIEW_FRAME = QColor(210, 210, 215)
@@ -744,6 +746,8 @@ _PREVIEW_ASPECT = 3 / 4
 # How far the drawn cone of vision reaches, in world units. The preview itself sees as far as the
 # main view; the cone stays short so it does not swallow the map.
 _FRUSTUM_LENGTH = 1000.0
+# How long an onion-skin camera's pyramid is on screen, in pixels.
+_GHOST_PIXELS = 30.0
 
 
 class MapView3D(QOpenGLWidget, OverlayPainter):
@@ -753,6 +757,8 @@ class MapView3D(QOpenGLWidget, OverlayPainter):
     gesture_finished = pyqtSignal()
     # A camera object was clicked in the view: its `(kind, index)`, or None for empty ground.
     camera_object_picked = pyqtSignal(object)
+    # A Shift+click on a camera object: add it to the selection, or take it out.
+    camera_object_toggled = pyqtSignal(object)
 
     def __init__(self, source: MapView, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1270,11 +1276,14 @@ class MapView3D(QOpenGLWidget, OverlayPainter):
             if path:
                 painter.setPen(QPen(color, 1.5, Qt.PenStyle.DashLine))
                 self._draw_world_polyline(painter, path)
+        for ghost in scene.ghosts:
+            self._draw_ghost(painter, ghost)
         if scene.preview is not None:
             self._draw_frustum(painter, scene)
         held = self.camera_editor.held(scene)
         for obj in scene.objects:
-            self._draw_camera_object(painter, obj, held is not None and obj.key == held.key)
+            chosen = (held is not None and obj.key == held.key) or obj.key in scene.group
+            self._draw_camera_object(painter, obj, chosen)
         self._draw_camera_handles(painter, scene)
 
     def _draw_frustum(self, painter: QPainter, scene: CameraScene) -> None:
@@ -1297,6 +1306,23 @@ class MapView3D(QOpenGLWidget, OverlayPainter):
             ),
         )
 
+    def _draw_ghost(self, painter: QPainter, ghost: camera_edit.Ghost) -> None:
+        """An onion-skin camera: a short pyramid of what it sees, a constant size on screen and
+        coloured by its pace."""
+        if self._point(ghost.position) is None:
+            return
+        painter.setPen(QPen(ghost_color(ghost.pace), 1.0))
+        self._draw_world_segments(
+            painter,
+            camera_edit.frustum_segments(
+                ghost.position,
+                ghost.forward,
+                ghost.up,
+                ghost.fov if ghost.fov > 0 else math.radians(FIELD_OF_VIEW),
+                self._camera_size(ghost.position, _GHOST_PIXELS),
+            ),
+        )
+
     def _draw_camera_object(
         self, painter: QPainter, obj: camera_edit.CameraObject, chosen: bool
     ) -> None:
@@ -1311,6 +1337,7 @@ class MapView3D(QOpenGLWidget, OverlayPainter):
             painter.setPen(QPen(color, 2.0 if chosen else 1.2))
             size = self._camera_size(obj.position, camera_edit.GLYPH_PIXELS)
             self._draw_world_segments(painter, camera_edit.glyph_segments(obj, size))
+            self._draw_key_frame(painter, obj, center, color)
             return
         painter.setPen(QPen(_CAMERA_CURRENT, 1.5) if chosen else QPen(Qt.PenStyle.NoPen))
         painter.setBrush(QBrush(_LOOK_AT_POINT))
@@ -1323,10 +1350,21 @@ class MapView3D(QOpenGLWidget, OverlayPainter):
             for step in range(6)
         ]
         painter.drawPolygon(QPolygonF(corners))
+        self._draw_key_frame(painter, obj, center, _CAMERA_CURRENT if chosen else _LOOK_AT_POINT)
+
+    def _draw_key_frame(
+        self, painter: QPainter, obj: camera_edit.CameraObject, center: QPointF, color: QColor
+    ) -> None:
+        """A key's frame beside it, so the map tells which key is which."""
+        if obj.kind == camera_edit.NAMED_CAMERA:
+            return
+        offset = camera_edit.GLYPH_PIXELS * 0.6
+        draw_label(painter, center + QPointF(offset, -offset), f"f{obj.frame}", color)
 
     def _draw_camera_handles(self, painter: QPainter, scene: CameraScene) -> None:
-        """The chosen object's drag handles: an arrow along each axis, in the map's directions or
-        the camera's own, coloured x red, y green, z blue."""
+        """The chosen object's drag handles, in the map's directions or the camera's own,
+        coloured x red, y green, z blue: an arrow along each axis to move it, or a ring about
+        each axis to turn it."""
         obj = self.camera_editor.held(scene)
         if obj is None:
             return
@@ -1334,24 +1372,69 @@ class MapView3D(QOpenGLWidget, OverlayPainter):
         origin = self._point(obj.position)
         if origin is None or not axes:
             return
-        length = self._camera_size(obj.position, camera_edit.HANDLE_PIXELS)
         drag = self.camera_editor.drag
         held = drag.axis if drag is not None else None
+
+        def color_of(index: int, axis: Sequence[float]) -> QColor:
+            hovered = self.camera_editor.hover == (obj.kind, obj.index, index)
+            return _HANDLE_HELD if (held == axis or hovered) else _HANDLE_COLORS[index]
+
+        if scene.motion == camera_edit.ROTATE:
+            self._draw_camera_rings(painter, obj.position, axes, color_of)
+            return
+        length = self._camera_size(obj.position, camera_edit.HANDLE_PIXELS)
         tips = camera_edit.handle_tips(obj.position, axes, length)
-        for index, (tip, (name, axis)) in enumerate(zip(tips, axes, strict=True)):
+        for index, (tip, (_name, axis)) in enumerate(zip(tips, axes, strict=True)):
             end = self._point(tip)
             if end is None:
                 continue
-            hovered = self.camera_editor.hover == (obj.kind, obj.index, index)
-            color = _HANDLE_HELD if (held == axis or hovered) else _HANDLE_COLORS[index]
+            color = color_of(index, axis)
             painter.setPen(QPen(color, 2.0))
             painter.setBrush(QBrush(color))
             painter.drawLine(origin, end)
             head = arrow_head((origin.x(), origin.y()), (end.x(), end.y()))
             if head is not None:
                 painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in head]))
-            if scene.motion == camera_edit.ROTATE:
-                draw_label(painter, end + QPointF(6, -6), name[0], color)
+
+    def _draw_camera_rings(
+        self,
+        painter: QPainter,
+        position: tuple[float, float, float],
+        axes: Sequence[tuple[str, tuple[float, float, float]]],
+        color_of: Callable[[int, Sequence[float]], QColor],
+    ) -> None:
+        """A ring about each axis, its far half faint and drawn first so the near halves, which
+        are the ones a click takes, lie on top; each labelled at its highest near point."""
+        radius = self._camera_size(position, camera_edit.RING_PIXELS)
+        center = np.asarray(position, dtype=np.float64)
+        toward = np.asarray(self.camera.eye, dtype=np.float64) - center
+        rings = []
+        for index, (name, axis) in enumerate(axes):
+            ring = [point for _angle, point in camera_edit.ring_points(position, axis, radius)]
+            near = [float((np.asarray(point) - center) @ toward) >= 0 for point in ring]
+            rings.append((index, name, axis, ring, near))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for drawing_near in (False, True):
+            for index, _name, axis, ring, near in rings:
+                color = QColor(color_of(index, axis))
+                if not drawing_near:
+                    color.setAlpha(90)
+                painter.setPen(QPen(color, 2.0 if drawing_near else 1.0))
+                segments = [
+                    (ring[step], ring[(step + 1) % len(ring)])
+                    for step in range(len(ring))
+                    if near[step] == drawing_near
+                ]
+                self._draw_world_segments(painter, segments)
+        for index, name, axis, ring, near in rings:
+            pixels = [
+                pixel
+                for point, front in zip(ring, near, strict=True)
+                if front and (pixel := self._point(point)) is not None
+            ]
+            if pixels:
+                top = min(pixels, key=lambda pixel: pixel.y())
+                draw_label(painter, top + QPointF(6, -6), name[0], color_of(index, axis))
 
     def _draw_preview_frame(self, painter: QPainter, rect: QRectF) -> None:
         """The camera preview's border and the lens it is looking through."""
@@ -2456,17 +2539,22 @@ class MapView3D(QOpenGLWidget, OverlayPainter):
             named.cameras if named is not None else (),
         )
 
-    def camera_press(self, screen: tuple[float, float]) -> bool:
+    def camera_press(self, screen: tuple[float, float], shift: bool = False) -> bool:
         """A left press over the camera objects, before the tool sees it: on a handle it starts a
-        drag, on another object it chooses that one. False leaves the press to the tool."""
+        drag (of every selected key), on another object it chooses that one, or with Shift adds
+        it to the selection or takes it out. False leaves the press to the tool."""
         state = self._camera_view()
         if state is None:
             return False
-        result = self.camera_editor.press(state, screen)
+        editor = self.camera_editor
+        result = editor.press(state, screen, shift)
         if result is None:
             return False
         if result == camera_edit.PICKED:
-            self.camera_object_picked.emit(self.camera_editor.picked)
+            if editor.toggled:
+                self.camera_object_toggled.emit(editor.picked)
+            else:
+                self.camera_object_picked.emit(editor.picked)
         self.update()
         return True
 
@@ -2530,7 +2618,10 @@ class MapView3D(QOpenGLWidget, OverlayPainter):
             event.accept()
             return
         position = event.position()
-        if button == Qt.MouseButton.LeftButton and self.camera_press((position.x(), position.y())):
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if button == Qt.MouseButton.LeftButton and self.camera_press(
+            (position.x(), position.y()), shift
+        ):
             self._gesture_button = button
             self.setFocus(Qt.FocusReason.MouseFocusReason)
             event.accept()

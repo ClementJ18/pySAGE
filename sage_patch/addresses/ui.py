@@ -14,6 +14,18 @@ from sage_patch.addresses.player import (
 )
 
 __all__ = [
+    "BEACON_META_ACTIVE_GATE",
+    "BEACON_META_ACTIVE_GATE_BYTES",
+    "BEACON_META_ACTIVE_CALL",
+    "BEACON_META_ARM",
+    "BEACON_META_ARM_BYTES",
+    "BEACON_BUTTON_ACTIVE_GATE",
+    "BEACON_BUTTON_ACTIVE_GATE_BYTES",
+    "BEACON_BUTTON_ACTIVE_CALL",
+    "BEACON_PLACE_OBSERVER_SHOW",
+    "BEACON_PLACE_OBSERVER_SHOW_BYTES",
+    "VICTORY_HAS_PLAYER_BEEN_DEFEATED",
+    "VICTORY_HAS_PLAYER_BEEN_DEFEATED_BYTES",
     "COST_MODIFIER_PALANTIR_VALUE",
     "COST_MODIFIER_PALANTIR_UPGRADE_QUERY",
     "COST_MODIFIER_PALANTIR_UPGRADE_QUERY_BYTES",
@@ -324,6 +336,14 @@ __all__ = [
     "CONTROL_BAR_UNDER_CONSTRUCTION_ARM_BYTES",
     "CONTROL_BAR_UNDER_CONSTRUCTION_UPDATE",
     "CONTROL_BAR_UNDER_CONSTRUCTION_UPDATE_BYTES",
+    "CONTROL_BAR_UNDER_CONSTRUCTION_PROGRESS_TEST",
+    "CONTROL_BAR_UNDER_CONSTRUCTION_PROGRESS_TEST_BYTES",
+    "CONTROL_BAR_UNDER_CONSTRUCTION_PROGRESS_TEST_RESUME",
+    "CONTROL_BAR_COMMAND_WIDGETS",
+    "GUI_COMMAND_FOUNDATION_CONSTRUCT_CANCEL",
+    "GUI_COMMAND_SELL",
+    "GUI_COMMAND_DOZER_CONSTRUCT_CANCEL",
+    "CONTROL_BAR_AVAILABILITY_RESTRICTED",
     "CONTROL_BAR_UNIT_COST_CALL",
     "CONTROL_BAR_UNIT_COST_CALL_BYTES",
     "CREDITS_EXIT_AUDIO_TAIL",
@@ -621,6 +641,8 @@ __all__ = [
     "UNICODE_STRING_FROM_WIDE",
     "USER_PREFERENCES_WRITE",
     "VIEW_CAMERA_LIMITS",
+    "VIEW_UPDATE_REBUILD_FLAG",
+    "VIEW_UPDATE_REBUILD_FLAG_BYTES",
     "VIEW_GET_LOCATION_VTABLE_SLOT",
     "VIEW_HEIGHT_ABOVE_GROUND",
     "VIEW_LOCATION_SIZE",
@@ -803,6 +825,13 @@ __all__ = [
     "STATS_SCREEN_REFRESH_LOOP_EXIT",
     "STATS_SCREEN_REFRESH_TEMPLATE_LOOKUP",
     "STATS_SCREEN_REFRESH_TEMPLATE_LOOKUP_BYTES",
+    "STATS_SCREEN_LEVEL_NAME_CALL",
+    "STATS_SCREEN_LEVEL_NAME_CALL_BYTES",
+    "RANK_LEVEL_NAME",
+    "RANK_NAMES_GOOD",
+    "RANK_NAMES_EVIL",
+    "RANK_NAME_COUNT",
+    "UNICODE_STRING_COPY",
     "STATS_SCREEN_COLUMN_COUNT_PUSH",
     "STATS_SCREEN_COLUMN_COUNT_PUSH_BYTES",
     "STATS_SCREEN_OVERALL_COLUMN",
@@ -817,6 +846,25 @@ __all__ = [
     "STATS_SOURCE_STRATEGIC_LOOP_TAIL",
     "STATS_SOURCE_STRATEGIC_LOOP_TAIL_BYTES",
     "STATS_SOURCE_STRATEGIC_LOOP_EXIT",
+    "SCORE_SCREEN_TYPE",
+    "SCORE_SCREEN_TYPE_SKIRMISH",
+    "SCORE_SCREEN_TYPE_LAN",
+    "SCORE_SCREEN_TYPE_ONLINE",
+    "SCORE_SCREEN_STATS_GATE",
+    "SCORE_SCREEN_STATS_GATE_BYTES",
+    "SCORE_SCREEN_STATS_RECORD",
+    "SCORE_SCREEN_STATS_SKIP",
+    "PERSISTENT_STATS_RECORD_SKIRMISH",
+    "STATS_AWARD_SLOT_TEST",
+    "STATS_AWARD_SLOT_TEST_BYTES",
+    "STATS_AWARD_SLOT_AI",
+    "STATS_AWARD_SLOT_NEXT",
+    "STATS_AWARD_IS_AI",
+    "STATS_AWARD_IS_ALLY",
+    "STATS_AWARD_TOP_TIER_COUNT",
+    "STATS_AWARD_HARD_SEEN",
+    "STATS_POINTS_TABLE_SKIRMISH_GOOD",
+    "STATS_POINTS_TABLE_SKIRMISH_EVIL",
     "STATS_OVERALL_COLUMN_INDEX",
     "STATS_ROW_SUM",
     "STATS_ROW_SUM_BYTES",
@@ -1249,6 +1297,11 @@ VIEW_LOCATION_SIZE = 0x20
 # `View::m_pos`, the camera's look-at point. Writing these twelve bytes moves the camera by itself;
 # `setLocation` always rewrites the zoom too (see `docs/camera-control.md`).
 VIEW_POSITION_OFFSET = 0x0C
+# `mov al, [eax+0xEA6]` in `W3DView`'s per-frame update (`0x0048BCF2`, `this` = view+0xB4): where
+# its local "rebuild the 3D camera" flag starts from. The byte loaded is a global camera mode that
+# also overrides the field of view, so the load is what to change, never the byte.
+VIEW_UPDATE_REBUILD_FLAG = 0x0048BD04
+VIEW_UPDATE_REBUILD_FLAG_BYTES = bytes.fromhex("8a80a60e0000")
 # `W3DView::m_3DCamera`, the WW3D `CameraClass` the world is drawn through. `W3DView::init`
 # (`0x0048BB6A`, vtable slot `+0x10`) creates two 0x3FC-byte cameras: this one, then the 2D camera
 # at `+0x108`, which it places at (0, 0, 1) behind a fixed view plane for screen-space drawing.
@@ -2015,6 +2068,22 @@ CONTROL_BAR_UNDER_CONSTRUCTION_UPDATE = 0x00944EBB
 CONTROL_BAR_UNDER_CONSTRUCTION_UPDATE_BYTES = bytes.fromhex(
     "568bf18b466c578bb8fc0000006a028bcfe81b8fb0ff84c075095f8bce5ee9fc9cddff"
 )
+#: Inside it, with the object `UNDER_CONSTRUCTION` (`edi`, the ControlBar in `esi`): the progress
+#: change test starts `movss xmm0, [esi+0x78]` (the last progress shown). `populate` puts the
+#: hard-coded `Command_CancelConstruction` in the first widget (`CONTROL_BAR_COMMAND_WIDGETS`) and
+#: enables it once (`0x00945045`); nothing here touches the widget again.
+CONTROL_BAR_UNDER_CONSTRUCTION_PROGRESS_TEST = 0x00944EDE
+CONTROL_BAR_UNDER_CONSTRUCTION_PROGRESS_TEST_BYTES = bytes.fromhex("f30f104678")
+CONTROL_BAR_UNDER_CONSTRUCTION_PROGRESS_TEST_RESUME = 0x00944EE3
+#: The ControlBar's 33 command-button widgets, a `GameWindow *[33]`.
+CONTROL_BAR_COMMAND_WIDGETS = 0xDC
+#: `GUICommandType` values, indices of the engine's name table at `0x00DA4D10` (`NONE` is 0).
+GUI_COMMAND_FOUNDATION_CONSTRUCT_CANCEL = 2
+GUI_COMMAND_SELL = 0x16
+GUI_COMMAND_DOZER_CONSTRUCT_CANCEL = 0x36
+#: `CONTROL_BAR_GET_COMMAND_AVAILABILITY`'s answer for a restricted button: both slot updates
+#: paint it disabled (`0x00943B39`), unless the button's option bit `+0x1E & 0x40` hides it.
+CONTROL_BAR_AVAILABILITY_RESTRICTED = 0
 
 
 # RotWK 2.01 paused SpecialPower UI gate; see docs/special-power-pause-button.md.
@@ -2601,6 +2670,20 @@ STATS_SCREEN_REFRESH_LOOP_EXIT = 0x009F05C7
 #: table's order, and reads past the end of that vector once the table is longer.
 STATS_SCREEN_REFRESH_TEMPLATE_LOOKUP = 0x009F04CC
 STATS_SCREEN_REFRESH_TEMPLATE_LOOKUP_BYTES = bytes.fromhex("8b4620ff34b8e802c6c0ff")
+#: `call RANK_LEVEL_NAME` in the refresh loop, `edi` still the side index: the text of
+#: `Stats:LevelName_%d`.
+STATS_SCREEN_LEVEL_NAME_CALL = 0x009F0509
+STATS_SCREEN_LEVEL_NAME_CALL_BYTES = bytes.fromhex("e8ec01f7ff")
+#: `__cdecl(UnicodeString *out, Bool evil, Int level) -> out`: constructs `out` from
+#: `TOOLTIP:<name>`, the name being entry `level` of the good (`RANK_NAMES_GOOD`) or evil
+#: (`RANK_NAMES_EVIL`) table - `NoRank`, `Peasant` .. `Wizard` / `NoRank`, `Scum` .. `DarkLord` -
+#: or the empty string for a level past 10.
+RANK_LEVEL_NAME = 0x009606FA
+RANK_NAMES_GOOD = 0x00DB7718
+RANK_NAMES_EVIL = 0x00DB7744
+RANK_NAME_COUNT = 11
+#: `UnicodeString::UnicodeString(const UnicodeString &)` - `__thiscall`, `ret 4`; takes a reference.
+UNICODE_STRING_COPY = 0x00436990
 #: `push 9` in `AptStats::AptStats`: the row model's column count, handed to its constructor.
 STATS_SCREEN_COLUMN_COUNT_PUSH = 0x009F060C
 STATS_SCREEN_COLUMN_COUNT_PUSH_BYTES = bytes.fromhex("6a09")
@@ -2640,6 +2723,44 @@ STATS_SOURCE_STRATEGIC_LOOP_HEAD = 0x009D1A5A
 STATS_SOURCE_STRATEGIC_LOOP_TAIL = 0x009D21F5
 STATS_SOURCE_STRATEGIC_LOOP_TAIL_BYTES = bytes.fromhex("ff45f0837df0080f8c58f8ffff")
 STATS_SOURCE_STRATEGIC_LOOP_EXIT = 0x009D2202
+
+#: The score screen's type, picked from `TheGameLogic`'s game mode (`0x0092793A`): mode 2
+#: (skirmish) is type 2, mode 1 (LAN, and so GameRanger) type 3, mode 5 (online) type 4.
+SCORE_SCREEN_TYPE = 0x284
+SCORE_SCREEN_TYPE_SKIRMISH = 2
+SCORE_SCREEN_TYPE_LAN = 3
+SCORE_SCREEN_TYPE_ONLINE = 4
+#: The local player's score row (`0x009270AD`, `edi` = the `Player`) records the game in the
+#: profile only for a skirmish: `cmp [ebx+SCORE_SCREEN_TYPE], 2` / `jne SKIP`, then
+#: `push edi` / `call PERSISTENT_STATS_RECORD_SKIRMISH` / `pop ecx` at `RECORD`. `SKIP` is the
+#: online type's own test. Observers never reach the row: the caller skips `PLAYER_IS_OBSERVER`.
+SCORE_SCREEN_STATS_GATE = 0x009271FB
+SCORE_SCREEN_STATS_GATE_BYTES = bytes.fromhex("83bb84020000027507")
+SCORE_SCREEN_STATS_RECORD = 0x00927204
+SCORE_SCREEN_STATS_SKIP = 0x0092720B
+#: `cdecl(Player *)`: writes the local player's game into `<Profile>RealTimeStats.ini` - wins or
+#: losses (by `VictoryConditions` `+0x48` / `+0x4C`), `WinsVs<Side>`, streaks, the score keeper's
+#: counts, time and map plays, and on a win the `<Side>Points` award - then saves the file. It
+#: returns at once when every seated slot is on one team (`GameInfo` vtable `+0x50`).
+PERSISTENT_STATS_RECORD_SKIRMISH = 0x009CE8F3
+#: The award's per-slot test, in the victory branch's slot loop. `edi` is the slot and `ebx` its
+#: `GAME_SLOT_STATE`. `cmp byte [ebp+IS_AI], 0` / `je NEXT`: an AI ally sets the "no award" flag;
+#: an AI enemy from `AI` on raises a tier flag by difficulty, and brutal counts in
+#: `[ebp+TOP_TIER_COUNT]`. The award is +4 when that count is the map's player count less one,
+#: else +3, +2 or +1 for the hardest tier seen, `[ebp+HARD_SEEN]` being hard's. A human slot
+#: changes nothing.
+STATS_AWARD_SLOT_TEST = 0x009CEA00
+STATS_AWARD_SLOT_TEST_BYTES = bytes.fromhex("807dc7007440")
+STATS_AWARD_SLOT_AI = 0x009CEA06
+STATS_AWARD_SLOT_NEXT = 0x009CEA46
+STATS_AWARD_IS_AI = -0x39
+STATS_AWARD_IS_ALLY = -0x2D
+STATS_AWARD_TOP_TIER_COUNT = -0x14
+STATS_AWARD_HARD_SEEN = -0x2F
+#: Rank thresholds: dwords `[1]` to `[10]` are the points rank levels 1 to 10 need. The skirmish
+#: tables (filled at `0x0096054C`) read 0, 5, 10, 30, 50, 150, 300, 500, 800, 1500.
+STATS_POINTS_TABLE_SKIRMISH_GOOD = 0x00DEBAA4
+STATS_POINTS_TABLE_SKIRMISH_EVIL = 0x00DEBAD0
 
 #: `TheGameClient`, and the `CommandTranslator` it keeps. `GameClient::init` (`0x00646771`, slot 1
 #: of the vtable at `0x00C04898`) builds the translator (`0x0081DED8` installs
@@ -2802,3 +2923,34 @@ TIMELINE_SHOW_SAVE_REPLAY_FORMAT = 0x009250DD
 REPLAY_SAVE_SOURCE_NAME_CALL = 0x00817E49
 REPLAY_SAVE_SOURCE_NAME_CALL_BYTES = bytes.fromhex("e8af60f6ff")  # call 0x0077DEFD
 REPLAY_SAVE_SOURCE_NAME_CALL_FINGERPRINT = bytes.fromhex("8d45dc50c645fc06e8af60f6ff59598945d0")
+
+#: Arming the beacon cursor (`Command_PlaceBeacon`). Both ways in refuse unless the game is
+#: multiplayer and the local player is `PLAYER_IS_ACTIVE` (neither observer nor defeated).
+#: `..._GATE_BYTES` runs from `mov eax, [ThePlayerList]` / `mov ecx, [eax+0x10]` (the local player)
+#: through the `call PLAYER_IS_ACTIVE` at `..._CALL` and the `test al, al` / `je` refusing it.
+#: The meta gate is `MSG_META_PLACE_BEACON` (meta `0x90`, the `PLACE_BEACON` CommandMap key) in
+#: the command translator; it goes on to count the player's beacons and arms the cursor at
+#: `BEACON_META_ARM` (`push "Command_PlaceBeacon"`). The button gate is the control bar's
+#: `ButtonPlaceBeacon` click, which pushes the same name straight after it.
+BEACON_META_ACTIVE_GATE = 0x008202BA
+BEACON_META_ACTIVE_GATE_BYTES = bytes.fromhex("a12849de008b4810e88ba9e8ff84c00f84b1030000")
+BEACON_META_ACTIVE_CALL = 0x008202C2
+BEACON_META_ARM = 0x00820339
+BEACON_META_ARM_BYTES = bytes.fromhex("6860e7c400")
+BEACON_BUTTON_ACTIVE_GATE = 0x008043AA
+BEACON_BUTTON_ACTIVE_GATE_BYTES = bytes.fromhex("a12849de008b4810e89b68eaff84c074446860e7c400")
+BEACON_BUTTON_ACTIVE_CALL = 0x008043B2
+#: `MSG_PLACE_BEACON` (`0x444`) in `GAME_LOGIC_DISPATCH_MESSAGE` (case at `0x0077C634`): after
+#: creating the sender's `BeaconName` object it shows it locally when the sender is `ALLIES` with
+#: the local player's team, else when the local player is an observer (this test, `jne` to the
+#: shown path), else hides its drawable. An observer seat declares no relationships, so it is
+#: `NEUTRAL` to every team: its beacon shows to observers only.
+BEACON_PLACE_OBSERVER_SHOW = 0x0077C79A
+BEACON_PLACE_OBSERVER_SHOW_BYTES = bytes.fromhex("a12849de008b4810e89de4f2ff84c07569")
+#: `VictoryConditions::hasSinglePlayerBeenDefeated(Player *)`, vtable slot `+0x40`. Answers
+#: false at once for a null player or an observer (`PLAYER_IS_OBSERVER`); `MSG_PLACE_BEACON`
+#: refuses a defeated sender with it.
+VICTORY_HAS_PLAYER_BEEN_DEFEATED = 0x0080953C
+VICTORY_HAS_PLAYER_BEEN_DEFEATED_BYTES = bytes.fromhex(
+    "56578b7c240c85ff8bf1740b8bcfe8f516eaff84c07404"
+)

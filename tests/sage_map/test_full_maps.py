@@ -123,7 +123,8 @@ def test_write_map_compressed(map_path):
         written_compressed = write_map(map_obj, compress=True)
         assert written_compressed is not None, f"Failed to write compressed map: {map_path.name}"
 
-        decompressed = decompress(written_compressed)
+        assert written_compressed.startswith(b"EAR\0")
+        decompressed = decompress(written_compressed[8:])
         written_uncompressed = write_map(map_obj, compress=False)
         assert decompressed == written_uncompressed, (
             f"Compressed data doesn't decompress correctly for: {map_path.name}"

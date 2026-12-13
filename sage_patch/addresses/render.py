@@ -3,6 +3,19 @@
 from __future__ import annotations
 
 __all__ = [
+    "BUFF_DRAW_DONE",
+    "BUFF_DRAW_DONE_BYTES",
+    "BUFF_DRAW_FILL",
+    "BUFF_DRAW_NEXT",
+    "BUFF_FILL_FINISH",
+    "BUFF_FILL_INDEX_COUNT",
+    "BUFF_FILL_INDEX_COUNT_BYTES",
+    "BUFF_FILL_INSTANCE",
+    "BUFF_FILL_INSTANCE_BYTES",
+    "BUFF_FILL_INSTANCE_RESUME",
+    "BUFF_FILL_SKIP",
+    "BUFF_FILL_VERTEX_COUNT",
+    "BUFF_FILL_VERTEX_COUNT_BYTES",
     "ALPHA_RECOMPUTE",
     "ALPHA_RECOMPUTE_BODY",
     "ALPHA_RECOMPUTE_BODY_BYTES",
@@ -496,3 +509,29 @@ FLOOR_BUFFER_VERTEX_LIMIT_BYTES = bytes.fromhex("3d983a0000")
 #: `(tris + 2) * 3 + used` / `cmp esi, 30000` / `jl` in the index copy (`0x004E4FD5`).
 FLOOR_BUFFER_INDEX_LIMIT = 0x004E4FFA
 FLOOR_BUFFER_INDEX_LIMIT_BYTES = bytes.fromhex("81fe30750000")
+#: The buff draw (`W3DBuffDraw` models, the `RenderBuffs` pass). `0x004D1ACD` copies the visible
+#: instances of one mesh into a dynamic vertex buffer (30004 vertices of 24 bytes) and a 16-bit
+#: index buffer (60004), which `0x004D20C6` then draws. It rewinds a buffer too full for the whole
+#: list but never compares the list with an empty buffer. In the fill, `ebx` is the manager
+#: (`+8` / `+0xC` vertices / indices written), `[ebp+0x34]` / `[ebp+0x18]` the mesh's vertices /
+#: triangles, and `[ebp+0x7C]` points at the caller's list iterator.
+#: `mov eax, [eax+4]` / `imul eax, [ebp+0x34]`: the vertices to lock.
+BUFF_FILL_VERTEX_COUNT = 0x004D1BC9
+BUFF_FILL_VERTEX_COUNT_BYTES = bytes.fromhex("8b40040faf4534")
+#: `mov eax, [eax+4]` / `imul eax, [ebp+0x18]`: the triangles to lock.
+BUFF_FILL_INDEX_COUNT = 0x004D1C4F
+BUFF_FILL_INDEX_COUNT_BYTES = bytes.fromhex("8b40040faf4518")
+#: `movss xmm0, [edi+0x54]`: instance `edi` is visible and about to be copied.
+BUFF_FILL_INSTANCE = 0x004D1D08
+BUFF_FILL_INSTANCE_BYTES = bytes.fromhex("f30f104754")
+BUFF_FILL_INSTANCE_RESUME = 0x004D1D0D
+#: Ages instance `edi` and advances the iterator.
+BUFF_FILL_SKIP = 0x004D2086
+#: Unlocks both buffers and returns.
+BUFF_FILL_FINISH = 0x004D20A5
+#: The caller, entered with `eax` the iterator to fill from.
+BUFF_DRAW_FILL = 0x004D2EF8
+#: `mov [edi+8], esi` / `mov [edi+0xC], esi` (`esi` is 0), after the draw.
+BUFF_DRAW_DONE = 0x004D2F65
+BUFF_DRAW_DONE_BYTES = bytes.fromhex("89770889770c")
+BUFF_DRAW_NEXT = 0x004D2F6B

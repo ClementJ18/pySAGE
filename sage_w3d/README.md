@@ -78,7 +78,11 @@ sage-w3d view <w3d> [--art DIR ...] [--anim FILE]   # the viewer (needs [w3d-vie
   one found through an `AssetResolver`) and places every visible mesh in world space. Stdlib only,
   so it is testable without a GPU.
 - `textures.py`: `decode_texture(data)`, importing Pillow lazily.
-- `viewport.py`: `W3DViewport(QOpenGLWidget)`, the only module importing PyQt6, PyOpenGL and numpy.
+- `viewport.py`: `W3DViewport(QOpenGLWidget)`, the only module importing PyQt6 and PyOpenGL.
+- `raster.py`: a numpy software renderer: `render(meshes, camera, size, textures)` draws a scene
+  to an RGBA array with a transparent background, on any thread and without a GPU, and
+  `turntable(...)` renders one orbit of a model, framed alike in every frame. `skin_arrays` and
+  `posed_meshes` skin a scene to a `Pose` on the CPU; the viewport skins with them too.
 
 Skin meshes and rigid HLOD-attached meshes store vertices in bone-local space (checked across the
 corpus by `tests/sage_w3d/test_full_render.py`). `build_scene` transforms positions and normals

@@ -18,19 +18,23 @@ from __future__ import annotations
 import io
 import shutil
 import time
+import warnings
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
 import sage_live
 from sage_live.api.session import Session
+from sage_live.backends.live_patch import LivePatchError, WindowsProcess
 from sage_live.launch.game_info import LobbySettings, game_info_string
 from sage_live.launch.maps import read_archive_file
 from sage_live.launch.runner import GameProcess, install_map, install_map_folder, launch
 from sage_map import parse_map, write_map
+from sage_test.camera import rebuild_camera_every_frame, set_camera_height
 from sage_test.compile import compile_into
 from sage_test.harness import DEFAULT_TOLERANCE, Match, bind_handles
 from sage_test.scenario import Scenario, Seat
+from sage_test.window import centre_window, game_window
 
 __all__ = [
     "DEFAULT_TIMEOUT",
@@ -51,6 +55,60 @@ DEFAULT_TIMEOUT = 120.0
 
 class EngineUnavailable(RuntimeError):
     """The game could not be brought up far enough to run a scenario against it."""
+
+
+def _set_up_view(
+    pid: int,
+    writable: bool,
+    windowed: bool,
+    camera_height: float | None,
+    free_camera: bool = False,
+) -> None:
+    """Centre a windowed game on its monitor and, for a writable match, let the test aim the camera
+    without the window being clicked and set its height. `free_camera` leaves the camera as the
+    game has it, for a person playing the match. Not worth failing a test that never looks at the
+    screen, so each refusal is a warning."""
+    hwnd = game_window(pid) if windowed else None
+    if hwnd:
+        centre_window(hwnd)
+    if not writable or free_camera:
+        return
+    try:
+        process = WindowsProcess(pid)
+    except (PermissionError, RuntimeError) as exc:
+        warnings.warn(f"the camera needs a click to move: {exc}", stacklevel=2)
+        return
+    try:
+        if camera_height is not None and not set_camera_height(process, camera_height):
+            warnings.warn("the camera height was not set: no view yet", stacklevel=2)
+        if not rebuild_camera_every_frame(process):
+            warnings.warn(
+                "the camera needs a click to move: this game.dat has other code at its update",
+                stacklevel=2,
+            )
+    except LivePatchError as exc:
+        warnings.warn(f"the camera needs a click to move: {exc}", stacklevel=2)
+    finally:
+        process.close()
+
+
+#: How long a camera may take to ease to its height, and the change in eye height per check that
+#: counts as standing still.
+CAMERA_SETTLE_S = 5.0
+_CAMERA_STILL = 1.0
+
+
+def _wait_for_camera(session: Session) -> None:
+    """Until the camera has stopped easing to the height it was given, so a test starts on the
+    view it asked for. Gives up quietly after `CAMERA_SETTLE_S`."""
+    deadline, last = time.monotonic() + CAMERA_SETTLE_S, None
+    while time.monotonic() < deadline:
+        view = session.camera_view()
+        height = view.eye[2] if view else None
+        if height is not None and last is not None and abs(height - last) < _CAMERA_STILL:
+            return
+        last = height
+        time.sleep(0.2)
 
 
 class MapIniError(ValueError):
@@ -187,6 +245,8 @@ def run_map(
     windowed: bool = True,
     mod: str | Path | Sequence[str | Path] | None = None,
     engine_args: Sequence[str] = (),
+    camera_height: float | None = None,
+    free_camera: bool = False,
 ) -> Iterator[Session]:
     """Start a map that already exists, and yield the running game.
 
@@ -222,6 +282,9 @@ def run_map(
     session = None
     try:
         session = _await_session(process, timeout, writable)
+        _set_up_view(process.pid, writable, windowed, camera_height, free_camera)
+        if writable and camera_height is not None and not free_camera:
+            _wait_for_camera(session)
         yield session
     finally:
         if session is not None:
@@ -244,6 +307,8 @@ def run_user_map(
     windowed: bool = True,
     mod: str | Path | Sequence[str | Path] | None = None,
     engine_args: Sequence[str] = (),
+    camera_height: float | None = None,
+    free_camera: bool = False,
 ) -> Iterator[Session]:
     """Install a map folder into the user files, start it there, and clean up afterwards.
 
@@ -277,6 +342,9 @@ def run_user_map(
     session = None
     try:
         session = _await_session(process, timeout, writable)
+        _set_up_view(process.pid, writable, windowed, camera_height, free_camera)
+        if writable and camera_height is not None and not free_camera:
+            _wait_for_camera(session)
         yield session
     finally:
         if session is not None:
@@ -301,6 +369,8 @@ def run_scenario(
     windowed: bool = True,
     mod: str | Path | Sequence[str | Path] | None = None,
     engine_args: Sequence[str] = (),
+    camera_height: float | None = None,
+    free_camera: bool = False,
 ) -> Iterator[Match]:
     """Bring `scenario` up as a running match, and take it down again afterwards.
 
@@ -314,6 +384,11 @@ def run_scenario(
     `mod` runs the game against an uncompiled mod tree (`-mod`), so a test exercises the ini as
     it is on disk rather than as it was last built into `.big` archives. That is the difference
     between a suite that guards a release and one you can run against the edit you just made.
+
+    `camera_height` is where a writable match's camera starts, above the ground, capped by the
+    map's `cameraMaxHeight`; None leaves the map's own. `free_camera` leaves the camera alone -
+    no height, and no per-frame rebuild, which would hold the view on the test's aim - for a match
+    a person plays by hand.
 
     `engine_args` go on the end of the command line as they are - `("-renderEvery", "0")` for a
     run that does not draw, which needs the `headless` patch.
@@ -357,6 +432,9 @@ def run_scenario(
     match = None
     try:
         session = _await_session(process, timeout, writable)
+        _set_up_view(process.pid, writable, windowed, camera_height, free_camera)
+        if writable and camera_height is not None and not free_camera:
+            _wait_for_camera(session)
         match = Match(
             scenario, session, bind_handles(scenario, session.observe(), tolerance), process.pid
         )

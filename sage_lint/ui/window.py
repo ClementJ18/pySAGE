@@ -248,7 +248,7 @@ class LintWindow(QMainWindow):
 
     def _build_base_panel(self) -> QWidget:
         """The base-game sources: an ordered list of folders and .big archives (the shared
-        SourcesPanel sage_ui / sage_wiki use, without its Load button - Check consumes it).
+        SourcesPanel sage_ui uses, without its Load button - Check consumes it).
         Order matters: the CLI layers them top to bottom, so put the original game first and
         use the ↑/↓ buttons to reorder."""
         self.base_panel = SourcesPanel(

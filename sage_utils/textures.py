@@ -26,6 +26,7 @@ __all__ = [
     "default_background",
     "frame_icon",
     "render_portrait",
+    "MODEL_SUFFIX",
     "TEXTURE_SUFFIXES",
     "TextureSource",
 ]
@@ -33,6 +34,7 @@ __all__ = [
 # A `Texture` names the source `.tga`, but the shipped file is the compiled `.dds`;
 # the authored extension is ignored on lookup, `.dds` preferred over a `.tga` fallback.
 TEXTURE_SUFFIXES = (".dds", ".tga")
+MODEL_SUFFIX = ".w3d"
 
 
 class TextureSource:
@@ -40,12 +42,14 @@ class TextureSource:
 
     Each texture is indexed by normalized path and file name; later sources override
     earlier ones, matching the game's load order. Bytes are read lazily so adding a
-    huge texture archive only lists its entries, never buffers it whole.
+    huge texture archive only lists its entries, never buffers it whole. The sources'
+    `.w3d` models are indexed alongside, by file stem (`model_bytes`).
     """
 
     def __init__(self, sources: list[tuple[str, str]]) -> None:
         self._loaders: dict[str, Callable[[], bytes]] = {}
         self._by_filename: dict[str, str] = {}
+        self._models: dict[str, Callable[[], bytes]] = {}
         for kind, path in sources:
             if kind == "folder":
                 self._index_folder(Path(path))
@@ -58,17 +62,36 @@ class TextureSource:
 
     def _index_folder(self, base: Path) -> None:
         for path in base.rglob("*"):
-            if path.is_file() and path.suffix.lower() in TEXTURE_SUFFIXES:
+            if not path.is_file():
+                continue
+            suffix = path.suffix.lower()
+            if suffix in TEXTURE_SUFFIXES:
                 self._add(norm_key(path.relative_to(base)), path.read_bytes)
+            elif suffix == MODEL_SUFFIX:
+                self._models[path.stem.lower()] = path.read_bytes
 
     def _index_big(self, big_path: str) -> None:
         archive = InDiskArchive(str(big_path))
         for name in archive.file_list():
-            if Path(name).suffix.lower() in TEXTURE_SUFFIXES:
+            suffix = Path(name).suffix.lower()
+            if suffix in TEXTURE_SUFFIXES:
                 self._add(norm_key(name), lambda n=name: archive.read_file(n))
+            elif suffix == MODEL_SUFFIX:
+                stem = Path(name.replace("\\", "/")).stem.lower()
+                self._models[stem] = lambda n=name: archive.read_file(n)
 
     def __len__(self) -> int:
         return len(self._loaders)
+
+    @property
+    def model_count(self) -> int:
+        return len(self._models)
+
+    def model_bytes(self, name: str) -> bytes | None:
+        """The bytes of the `.w3d` model or animation named `name` (a file stem, any case, with
+        or without the extension), or None. A later source's file of the same name wins."""
+        loader = self._models.get(Path(name.replace("\\", "/")).stem.lower())
+        return loader() if loader is not None else None
 
     def texture_bytes(self, texture) -> bytes | None:
         """The texture bytes for a `Texture` name, or None.

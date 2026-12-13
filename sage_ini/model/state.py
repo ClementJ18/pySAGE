@@ -18,6 +18,7 @@ from sage_ini.model.behaviors import (
     ContainBehavior,
     LevelUpUpgrade,
     LocomotorSetUpgrade,
+    MonitorConditionUpdate,
     WeaponSetUpgrade,
 )
 from sage_ini.model.enums import ModifierType
@@ -50,9 +51,11 @@ __all__ = [
     "level_upgrades",
     "levels_for",
     "levels_for_names",
+    "LOCOMOTOR_MOUNTED",
     "LOCOMOTOR_NORMAL",
     "LOCOMOTOR_UPGRADED",
     "MAGIC_DAMAGE",
+    "MOUNTED_CONDITION",
     "modifier_entries",
     "modifier_product",
     "modifier_sum",
@@ -72,6 +75,9 @@ __all__ = [
 UPGRADE_DEFAULT_FLAG = "PLAYER_UPGRADE"
 LOCOMOTOR_NORMAL = "SET_NORMAL"
 LOCOMOTOR_UPGRADED = "SET_NORMAL_UPGRADED"
+LOCOMOTOR_MOUNTED = "SET_MOUNTED"
+# The model condition an in-place ToggleMountedSpecialAbilityUpdate sets.
+MOUNTED_CONDITION = "MOUNTED"
 MAGIC_DAMAGE = "MAGIC"
 
 
@@ -231,10 +237,17 @@ def select_weapon_set(obj, active_flags: set[str]):
     return _select_by_flags(_group_sets(obj, "WeaponSet"), active_flags)
 
 
-# Locomotor switch (SET_NORMAL <-> SET_NORMAL_UPGRADED)
-def active_locomotor_condition(obj, active_upgrades: set[str]) -> str:
-    """`SET_NORMAL_UPGRADED` while a LocomotorSetUpgrade is active, else
+# Locomotor switch (SET_NORMAL <-> SET_NORMAL_UPGRADED, SET_MOUNTED while mounted)
+def active_locomotor_condition(obj, active_upgrades: set[str], conditions=frozenset()) -> str:
+    """`SET_MOUNTED` while the `MOUNTED` condition is on and the object has that set;
+    otherwise `SET_NORMAL_UPGRADED` while a LocomotorSetUpgrade is active, else
     `SET_NORMAL`; an active `KillLocomotorUpgrade` forces `SET_NORMAL`."""
+    if MOUNTED_CONDITION in conditions and any(
+        [token.upper() for token in _tokens(locomotor_set._fields.get("Condition"))[:1]]
+        == [LOCOMOTOR_MOUNTED]
+        for locomotor_set in _group_sets(obj, "LocomotorSet")
+    ):
+        return LOCOMOTOR_MOUNTED
     upgraded = False
     for owner in _climb(obj):
         for module in owner.modules:
@@ -265,23 +278,42 @@ def _own_field(obj, field: str):
     return None
 
 
-def active_command_set_name(obj, active_upgrades: set[str]) -> str | None:
-    """The CommandSet name the engine would show under the active upgrades: the object's own
-    `CommandSet`, replaced by each active `CommandSetUpgrade` (last active wins). None when it
+def _monitor_command_set(module, conditions) -> str | None:
+    """The CommandSet a MonitorConditionUpdate swaps in under `conditions`: its
+    `WeaponToggleCommandSet` while all its `WeaponSetFlags` are on, or its
+    `ModelConditionCommandSet` while all its `ModelConditionFlags` are on."""
+    for flag_field, set_field in (
+        ("ModelConditionFlags", "ModelConditionCommandSet"),
+        ("WeaponSetFlags", "WeaponToggleCommandSet"),
+    ):
+        flags = _flags(module._fields.get(flag_field))
+        raw = module._fields.get(set_field)
+        if flags and raw is not None and flags <= conditions:
+            return raw[-1] if isinstance(raw, list) else raw
+    return None
+
+
+def active_command_set_name(obj, active_upgrades: set[str], conditions=frozenset()) -> str | None:
+    """The CommandSet name the engine would show under the active upgrades and model
+    `conditions`: the object's own `CommandSet`, replaced by each active `CommandSetUpgrade`
+    (last active wins), then by a MonitorConditionUpdate whose flags are all on. None when it
     defines no command set."""
     name = _own_field(obj, "CommandSet")
+    monitored = None
     for owner in _climb(obj):
         for module in owner.modules:
             if isinstance(module, CommandSetUpgrade) and _is_active(module, active_upgrades):
                 raw = module._fields.get("CommandSet")
                 if raw is not None:
                     name = raw[-1] if isinstance(raw, list) else raw
-    return name
+            elif isinstance(module, MonitorConditionUpdate) and monitored is None:
+                monitored = _monitor_command_set(module, set(conditions))
+    return monitored or name
 
 
-def select_command_set(obj, active_upgrades: set[str]):
-    """The resolved `CommandSet` object for `obj` under the active upgrades."""
-    name = active_command_set_name(obj, active_upgrades)
+def select_command_set(obj, active_upgrades: set[str], conditions=frozenset()):
+    """The resolved `CommandSet` object for `obj` under the active upgrades and conditions."""
+    name = active_command_set_name(obj, active_upgrades, conditions)
     if name is None:
         return None
     game = getattr(obj, "_game", None)
@@ -769,6 +801,10 @@ class UnitState:
         # ModifierLists applied on top of the upgrade/rank ones (a toggled
         # SpecialPowerModule's AttributeModifier lands here).
         self.extra_modifiers: list = []
+        # Model-condition / weapon-set flags switched on outside the upgrade machinery (a
+        # TOGGLE_WEAPONSET button, hero mode, an in-place mount). They join the armor and
+        # weapon flags and drive the locomotor and command-set swaps.
+        self.conditions: set[str] = set()
         self.ranks = RankSelector(obj, extra_targets=rank_targets)
         if rank is not None:
             self.ranks.select(rank)
@@ -804,7 +840,7 @@ class UnitState:
     # armor
     @property
     def armor_flags(self) -> set[str]:
-        return active_armor_flags(self.object, self.effective_upgrades)
+        return active_armor_flags(self.object, self.effective_upgrades) | self.conditions
 
     @property
     def armor_set(self):
@@ -818,7 +854,7 @@ class UnitState:
     # weapon
     @property
     def weapon_flags(self) -> set[str]:
-        return active_weapon_flags(self.object, self.effective_upgrades)
+        return active_weapon_flags(self.object, self.effective_upgrades) | self.conditions
 
     @property
     def weapon_set(self):
@@ -827,7 +863,7 @@ class UnitState:
     # locomotor
     @property
     def locomotor_condition(self) -> str:
-        return active_locomotor_condition(self.object, self.effective_upgrades)
+        return active_locomotor_condition(self.object, self.effective_upgrades, self.conditions)
 
     @property
     def locomotor_set(self):
@@ -860,10 +896,10 @@ class UnitState:
         base = self.base_speed
         return None if base is None else base * self.speed_multiplier
 
-    # command set (button palette), swapped by an active CommandSetUpgrade
+    # command set (button palette), swapped by a CommandSetUpgrade or MonitorConditionUpdate
     @property
     def command_set(self):
-        return select_command_set(self.object, self.effective_upgrades)
+        return select_command_set(self.object, self.effective_upgrades, self.conditions)
 
     # attribute modifiers (from active AttributeModifierUpgrades + the current rank)
     @property

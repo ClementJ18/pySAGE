@@ -22,25 +22,31 @@ from sage_ini.model.state import (
     level_up_rank_floor,
     level_up_trigger_upgrades,
     select_command_set,
-    select_weapon_set,
     set_conditions,
 )
 from sage_ui.layout import clear_layout
 from sage_utils.textures import crop_mapped_image, render_portrait
 from sage_utils.views import (
+    ROLE_CHOICE,
+    ROLE_EFFECT,
+    ROLE_EGG,
+    SummonNode,
     armorset_view,
     build_cost_view,
     builders_of,
+    button_unlock,
     clean_text,
     command_button_images,
     command_buttons_view,
+    describe_unlock,
     description,
     display_name,
     effective_health,
     effective_health_against,
     fmt_stat,
+    form_buttons,
+    modifier_duration,
     modifier_view,
-    mounted_template,
     object_button_image,
     object_detail,
     percent,
@@ -48,6 +54,7 @@ from sage_utils.views import (
     safe,
     select_portrait_image,
     special_power_view,
+    transform_sources,
     upgrade_label,
     upgrade_toggle_labels,
     weapon_dps,
@@ -58,6 +65,9 @@ from sage_utils.widgets import (
     CopyableLabel as QLabel,  # info labels are selectable/copyable by default
 )
 from sage_utils.widgets import card, pil_to_pixmap
+
+# Appended to a button the engine keeps locked until an upgrade is owned.
+LOCK = "  🔒"
 
 
 class UnitPanel(QWidget):
@@ -95,8 +105,9 @@ class UnitPanel(QWidget):
         # name, so the underlying id stays discoverable (and survives a rank-grant re-sync).
         self._upgrade_tooltips: dict[str, str] = {}
         self._weapon_toggle_flags: set[str] = set()  # TOGGLE_WEAPONSET flips these on
-        # SpecialPowerModule powers toggled on, by name -> their AttributeModifier list.
-        self._active_special_modifiers: dict[str, object] = {}
+        # Powers toggled on, by name -> their `special_power_view`: each contributes its
+        # AttributeModifier and the condition flags it holds (hero mode, an in-place mount).
+        self._active_powers: dict[str, dict] = {}
         # Expanded command-button details, by name. Kept here (not on the widgets) so a
         # detail re-opens when the palette rebuilds (e.g. after a weapon-set flip).
         self._expanded_buttons: set[str] = set()
@@ -188,7 +199,9 @@ class UnitPanel(QWidget):
         Command buttons card shows; `("", [])` when the unit displays no command set.
         """
         source = self._active_source or self._current_obj
-        command_set = select_command_set(source, self._unit_state.effective_upgrades)
+        command_set = select_command_set(
+            source, self._unit_state.effective_upgrades, self._unit_state.conditions
+        )
         if command_set is None:
             return "", []
         return command_set.name, command_button_images(self.game, command_set)
@@ -233,10 +246,29 @@ class UnitPanel(QWidget):
         return self._source_state.speed
 
     def _active_weapon_set(self):
-        """The active WeaponSet, with the upgrade-driven weapon flags unioned with any
-        a TOGGLE_WEAPONSET button has flipped on."""
-        flags = self._unit_state.weapon_flags | self._weapon_toggle_flags
-        return select_weapon_set(self._unit_obj, flags)
+        """The active WeaponSet: the upgrade-driven weapon flags plus the toggled conditions
+        (a TOGGLE_WEAPONSET button, hero mode, an in-place mount)."""
+        return self._unit_state.weapon_set
+
+    def _sync_conditions(self) -> None:
+        """Push the toggled powers' modifiers and the toggled condition flags into the unit
+        state, so armor, weapons, locomotor and the palette all re-resolve under them."""
+        views = self._active_powers.values()
+        self._unit_state.extra_modifiers = [
+            view["modifier"] for view in views if view["modifier"] is not None
+        ]
+        conditions = set(self._weapon_toggle_flags)
+        for view in views:
+            conditions |= view["conditions"]
+        self._unit_state.conditions = conditions
+
+    @staticmethod
+    def _power_toggles(view: dict) -> bool:
+        """Whether a special power flips state on the unit (a modifier or condition flags)
+        rather than only unfurling a detail."""
+        return view["kind"] in ("modifier", "condition") and bool(
+            view["modifier"] is not None or view["conditions"]
+        )
 
     def _top_damage(self) -> float | None:
         """The single hardest-hitting nugget of the active weapon set (modified)."""
@@ -289,6 +321,7 @@ class UnitPanel(QWidget):
             desc_label.setObjectName("muted")
             desc_label.setWordWrap(True)
             names.addWidget(desc_label)
+        self._add_how_to_get(names)
         title_row.addLayout(names, 1)
         if self._removable:
             close = QPushButton("✕")
@@ -551,23 +584,64 @@ class UnitPanel(QWidget):
         rlayout.addWidget(self._rank_summary)
         self._aux_column.addWidget(rank_card)
 
-    def _build_mounted_card(self) -> None:
-        """A navigable link to the unit's mounted form, when a ToggleMountedSpecialAbilityUpdate
-        names one. No card when there is none."""
-        mounted = mounted_template(self._unit_obj)
-        if mounted is None:
+    def _add_how_to_get(self, layout) -> None:
+        """Under the header, the steps that turn another unit into this one (Gandalf the Grey
+        into the White): a link to that unit, then how its button is unlocked and whether it
+        fires by itself. Nothing when no unit transforms into this object."""
+        sources = transform_sources(self.game, self._current_obj.name)
+        if not sources:
             return
-        mount_card, mlayout = card("Mounted form")
-        obj = self.game.objects.get(mounted)
+        heading = QLabel("<b>How to get</b>")
+        layout.addWidget(heading)
+        for source in sources:
+            layout.addWidget(self._object_link(source.obj, prefix="Transform of "))
+            steps = describe_unlock(self.game, source.unlock) if source.unlock else []
+            if not source.unlock or not source.unlock.auto:
+                steps.append(
+                    f'Then press "{clean_text(source.label)}".'
+                    if steps
+                    else f'Press "{clean_text(source.label)}".'
+                )
+            text = QLabel(" ".join(steps))
+            text.setObjectName("muted")
+            text.setWordWrap(True)
+            layout.addWidget(text)
+
+    def _build_mounted_card(self) -> None:
+        """Navigable links to every form the unit's ToggleMountedSpecialAbilityUpdate modules
+        swap it into (locked ones marked). No card when there is none."""
+        forms = form_buttons(self.game, self._unit_obj)
+        if not forms:
+            return
+        mount_card, mlayout = card("Changes into")
+        seen: set[str] = set()
+        for name, button_name in forms:
+            if name in seen:
+                continue
+            seen.add(name)
+            prefix = ""
+            unlock = None
+            if button_name is not None:
+                unlock = button_unlock(self.game, self._unit_obj, button_name)
+                if unlock and unlock.needed:
+                    prefix = f"{LOCK.strip()} "
+            link = self._object_link(name, prefix=prefix)
+            if unlock is not None:
+                link.setToolTip("\n".join(describe_unlock(self.game, unlock)))
+            mlayout.addWidget(link)
+        self._aux_column.addWidget(mount_card)
+
+    def _object_link(self, name: str, prefix: str = "") -> QPushButton:
+        """A button that opens the object `name` (disabled when it isn't loaded)."""
+        obj = self.game.objects.get(name)
         label = display_name(self.game, obj) if obj is not None else None
-        button = QPushButton(f"{label or mounted}  →")
+        button = QPushButton(f"{prefix}{label or name}  →")
         if obj is None:
             button.setEnabled(False)
             button.setToolTip("Not loaded")
         else:
-            button.clicked.connect(lambda _=False, n=mounted: self.navigate.emit(n))
-        mlayout.addWidget(button)
-        self._aux_column.addWidget(mount_card)
+            button.clicked.connect(lambda _=False, n=name: self.navigate.emit(n))
+        return button
 
     def _build_built_by_card(self) -> None:
         """A "Where is this built?" button listing the structures that train this object
@@ -891,7 +965,9 @@ class UnitPanel(QWidget):
         self._empty(self._commands_box)
         # The palette follows the active cost source, under the unit's active upgrades.
         source = self._active_source or self._current_obj
-        command_set = select_command_set(source, self._unit_state.effective_upgrades)
+        command_set = select_command_set(
+            source, self._unit_state.effective_upgrades, self._unit_state.conditions
+        )
         if command_set is None:
             none = QLabel("No command set.")
             none.setObjectName("muted")
@@ -907,18 +983,23 @@ class UnitPanel(QWidget):
             return
 
         for button in buttons:
-            self._add_command_button(button)
+            self._add_command_button(button, source)
 
-    def _add_command_button(self, button: dict) -> None:
+    def _add_command_button(self, button: dict, owner) -> None:
         """One command button: a clickable detail unfurl plus its action. A UNIT_BUILD
         button is the exception - it stays a link to the object it trains. State-flipping
-        buttons (a power modifier, a weapon-set toggle) flip their flag on the same click
+        buttons (a power modifier or condition, a weapon-set toggle) flip it on the same click
         and rebuild the palette; the expanded set re-opens the detail afterwards."""
         button["text"] = clean_text(button["text"])
         button["tooltip"] = clean_text(button["tooltip"])
-        widget = QPushButton(button["text"])
-        if button["tooltip"]:
-            widget.setToolTip(button["tooltip"])
+        # A button the engine gates behind an upgrade is marked, and says how to reach it.
+        unlock = button_unlock(self.game, owner, button["name"])
+        button["unlock"] = describe_unlock(self.game, unlock) if unlock else []
+        marker = LOCK if unlock and unlock.needed else ""
+        widget = QPushButton(button["text"] + marker)
+        tooltip = "\n".join(filter(None, [*button["unlock"], button["tooltip"]]))
+        if tooltip:
+            widget.setToolTip(tooltip)
         icon = self._command_icon(button["button_image"])
         if icon is not None:
             widget.setIcon(icon)
@@ -931,7 +1012,7 @@ class UnitPanel(QWidget):
 
         command = button["command"]
         if command == "UNIT_BUILD" and button["object"]:
-            widget.setText(f"{button['text']}  →")
+            widget.setText(f"{button['text']}{marker}  →")
             widget.clicked.connect(lambda _=False, name=button["object"]: self.navigate.emit(name))
             return
 
@@ -943,19 +1024,15 @@ class UnitPanel(QWidget):
             base_text = button["text"]
             if view["cooldown"] is not None:
                 base_text = f"{base_text}  ·  {fmt_stat(view['cooldown'])}s"
-            if (
-                view["kind"] == "modifier"
-                and view["modifier"] is not None
-                and view["name"] in self._active_special_modifiers
-            ):
-                base_text = f"{base_text}  ●"  # the modifier is applied to the unit
-            widget.setText(base_text)
+            if self._power_toggles(view) and view["name"] in self._active_powers:
+                base_text = f"{base_text}  ●"  # the power's effect is applied to the unit
+            widget.setText(base_text + marker)
         elif command == "TOGGLE_WEAPONSET":
             active = bool(button["toggle_flags"]) and set(button["toggle_flags"]) <= (
                 self._weapon_toggle_flags
             )
             if active:
-                widget.setText(f"{button['text']}  ●")
+                widget.setText(f"{button['text']}{marker}  ●")
 
         # Re-open the detail after a rebuild if it was expanded.
         if button["name"] in self._expanded_buttons:
@@ -965,8 +1042,8 @@ class UnitPanel(QWidget):
         )
 
     def _toggle_command_detail(self, button: dict, detail) -> None:
-        """Expand or collapse a button's detail, flipping any state it carries. A modifier
-        power and a weapon-set toggle flip their flag here, which rebuilds the palette (the
+        """Expand or collapse a button's detail, flipping any state it carries. A modifier or
+        condition power and a weapon-set toggle flip it here, which rebuilds the palette (the
         rebuilt button re-fills its detail); other buttons fill or clear in place."""
         name = button["name"]
         expanding = name not in self._expanded_buttons
@@ -976,8 +1053,8 @@ class UnitPanel(QWidget):
             self._expanded_buttons.discard(name)
 
         view = button.get("power_view")
-        if view is not None and view["kind"] == "modifier" and view["modifier"] is not None:
-            self._toggle_special_power_modifier(view)  # rebuilds the palette
+        if view is not None and self._power_toggles(view):
+            self._toggle_special_power(view)  # rebuilds the palette
         elif button["command"] == "TOGGLE_WEAPONSET":
             self._toggle_weaponset(button)  # rebuilds the palette
         elif expanding:
@@ -990,13 +1067,17 @@ class UnitPanel(QWidget):
         then the rows specific to its command (an upgrade's economy, a fired or
         special weapon, summoned objects, or a modifier's granted stats)."""
         self._add_button_identity(button, detail)
+        if button.get("unlock"):
+            steps = QLabel(" ".join(button["unlock"]))
+            steps.setWordWrap(True)
+            detail.addWidget(steps)
         command = button["command"]
         view = button.get("power_view")
         if command in ("OBJECT_UPGRADE", "PLAYER_UPGRADE"):
             self._add_upgrade_detail(button, detail)
         elif view is not None:
-            if view["kind"] == "modifier" and view["modifier"] is not None:
-                self._add_modifier_detail(view["modifier"], detail)
+            if self._power_toggles(view):
+                self._add_toggle_detail(view, detail)
             else:
                 self._add_special_power_detail(view, detail)
         elif command == "FIRE_WEAPON":
@@ -1063,31 +1144,40 @@ class UnitPanel(QWidget):
                     return view
         return special_power_view(self.game, self._unit_obj, name)
 
-    def _toggle_special_power_modifier(self, view: dict) -> None:
-        """Flip a SpecialPowerModule's AttributeModifier on the unit and re-resolve: its
-        ModifierList joins (or leaves) the unit state's extra modifiers, like an upgrade."""
+    def _toggle_special_power(self, view: dict) -> None:
+        """Flip a toggling power on the unit and re-resolve: its ModifierList joins (or
+        leaves) the extra modifiers like an upgrade, and its condition flags re-pick the
+        armor, weapon and locomotor sets and the command palette."""
         name = view["name"]
-        if name in self._active_special_modifiers:
-            del self._active_special_modifiers[name]
+        if name in self._active_powers:
+            del self._active_powers[name]
         else:
-            self._active_special_modifiers[name] = view["modifier"]
-        self._unit_state.extra_modifiers = list(self._active_special_modifiers.values())
+            self._active_powers[name] = view
+        self._sync_conditions()
         self._refresh_stats()  # rebuilds the palette too, re-marking the active toggle
 
-    def _add_modifier_detail(self, modifier_list, detail) -> None:
-        """List the stats a special power's AttributeModifier grants (e.g. HEALTH 500),
-        shown under the button while it is applied."""
-        view = modifier_view(modifier_list)
-        if view["modifiers"]:
-            detail.addWidget(self._detail_rows(view["modifiers"]))
+    def _add_toggle_detail(self, view: dict, detail) -> None:
+        """What a toggling power applies, shown under the button while it is on: the stats
+        its AttributeModifier grants (e.g. ARMOR 25%) and the condition flags it sets."""
+        rows = modifier_view(view["modifier"])["modifiers"]
+        if view["conditions"]:
+            rows = [*rows, ("Sets", " ".join(sorted(view["conditions"])))]
+        if rows:
+            detail.addWidget(self._detail_rows(rows))
 
     def _add_special_power_detail(self, view: dict, detail) -> None:
-        """A SPECIAL_POWER button's effect: the weapon it fires, the objects it
-        summons, or just the power's name when nothing more resolves."""
+        """A SPECIAL_POWER button's effect: the weapon it fires, the buffs it hands to
+        units around its target, the objects it summons, the form it transforms into, or
+        just the power's name when nothing more resolves."""
         if view["kind"] == "weapon":
             self._add_special_weapon_detail(view["weapon"], detail)
+        elif view["kind"] == "area_buff":
+            self._add_area_buff_detail(view["area_buffs"], detail)
         elif view["kind"] == "summon":
             self._add_summon_detail(view["summoned"], detail)
+        elif view["kind"] == "transform":
+            for name in view["transforms_into"]:
+                detail.addWidget(self._object_link(name, prefix="Becomes: "))
         elif view["name"]:
             detail.addWidget(self._detail_rows([("Special power", view["name"])]))
         else:
@@ -1095,15 +1185,36 @@ class UnitPanel(QWidget):
             note.setObjectName("muted")
             detail.addWidget(note)
 
+    def _add_area_buff_detail(self, buffs: list[dict], detail) -> None:
+        """The buffs a power hands to units around its target: per ModifierList, the stats
+        it grants, how long it lasts, its radius and who it reaches. Separate lists stack."""
+        for buff in buffs:
+            heading = QLabel(f"<b>{buff['modifier_name']}</b>")
+            detail.addWidget(heading)
+            rows = list(modifier_view(buff["modifier"])["modifiers"])
+            duration = modifier_duration(buff["modifier"])
+            if duration is not None:
+                rows.append(("Duration", f"{duration:g}s"))
+            if buff["range"] is not None:
+                rows.append(("Radius", fmt_stat(buff["range"])))
+            detail.addWidget(self._detail_rows(rows))
+            if buff["affects"]:
+                reach = buff["affects"] + ("  (and self)" if buff["affects_self"] else "")
+                affects = QLabel(reach)
+                affects.setObjectName("muted")
+                affects.setWordWrap(True)
+                detail.addWidget(affects)
+
     def _add_special_weapon_detail(self, weapon: dict, detail) -> None:
         """The SpecialWeapon a WeaponFireSpecialAbilityUpdate fires, rendered like the
         Weapons card."""
         self._render_weapon(weapon, detail, name=weapon["name"])
 
     def _add_summon_detail(self, summoned: list, detail) -> None:
-        """A navigable view of the objects an OCLSpecialPower summons. A real object is a
-        link button (unloaded ones disabled); a summon egg is a muted "via" heading with
-        what it hatches nested beneath, keeping the egg → real-object chain visible."""
+        """A navigable view of an OCLSpecialPower's `summon_tree`. A unit or horde is a link
+        button (unloaded ones disabled) behind its count; an egg is a muted "via" heading with
+        what it hatches nested beneath; a random pick lists its candidates the same way; an
+        effect object (a ping, an aura holder) is a muted line."""
         if not summoned:
             note = QLabel("No summoned objects.")
             note.setObjectName("muted")
@@ -1112,29 +1223,37 @@ class UnitPanel(QWidget):
         for node in summoned:
             self._add_summon_node(node, detail)
 
-    def _add_summon_node(self, node: dict, box) -> None:
-        """Render one summon-chain node into `box` (recursing through egg payloads)."""
-        name = node["name"]
-        obj = self.game.objects.get(name)
-        children = node.get("summoned") or []
-        if children:
-            heading = QLabel(f"via {display_name(self.game, obj) or name}")
+    def _add_summon_node(self, node: SummonNode, box) -> None:
+        """Render one summon-tree node into `box` (recursing through eggs and random picks)."""
+        count = f"{node.count} \u00d7 " if node.count != 1 else ""
+        if node.role in (ROLE_EGG, ROLE_CHOICE):
+            obj = self.game.objects.get(node.name)
+            shown = (
+                "one of"
+                if node.role == ROLE_CHOICE
+                else (f"via {display_name(self.game, obj) or node.name}")
+            )
+            heading = QLabel(f"{count}{shown}")
             heading.setObjectName("muted")
             box.addWidget(heading)
             nested = QVBoxLayout()
             nested.setContentsMargins(16, 0, 0, 0)
             box.addLayout(nested)
-            for child in children:
+            for child in node.children:
                 self._add_summon_node(child, nested)
             return
-        label = display_name(self.game, obj) if obj is not None else None
-        button = QPushButton(f"{label or name}  →")
-        if obj is None:
-            button.setEnabled(False)
-            button.setToolTip("Not loaded")
-        else:
-            button.clicked.connect(lambda _=False, n=name: self.navigate.emit(n))
-        box.addWidget(button)
+        if node.role == ROLE_EFFECT:
+            note = QLabel(f"{count}{node.name} (effect)")
+            note.setObjectName("muted")
+            box.addWidget(note)
+            return
+        if not count:
+            box.addWidget(self._object_link(node.name))
+            return
+        row = QHBoxLayout()
+        row.addWidget(QLabel(count.strip()))
+        row.addWidget(self._object_link(node.name), 1)
+        box.addLayout(row)
 
     def _add_fire_weapon_detail(self, button: dict, detail) -> None:
         """The weapon a FIRE_WEAPON button fires (the unit's matching slot)."""
@@ -1156,9 +1275,8 @@ class UnitPanel(QWidget):
             self._weapon_toggle_flags -= flags
         else:
             self._weapon_toggle_flags |= flags
-        self._refresh_weapons()
-        self._refresh_commands()  # reflect the toggle's active marker
-        self.changed.emit()  # the comparison's top damage follows the active set
+        self._sync_conditions()
+        self._refresh_stats()  # every card re-resolves; the palette re-marks the toggle
 
     def _refresh_armor(self) -> None:
         """(Re)show only the active ArmorSet, each per-type scalar carrying the active ARMOR
@@ -1243,7 +1361,11 @@ class UnitPanel(QWidget):
             for col, widget in enumerate(cells):
                 grid.addWidget(widget, row, col)
             row += 1
-            # The DamageScalar bonuses/penalties, as the wiki infobox bullets them.
+            # A knockback / emotion nugget's effect, then the DamageScalar bonuses/penalties
+            # (as the wiki infobox bullets them).
+            if n.get("effect"):
+                grid.addWidget(QLabel(f"• {n['effect']}"), row, 1, 1, len(heads) - 1)
+                row += 1
             for modifier in n["modifiers"]:
                 label = QLabel(f"• {modifier}")
                 label.setObjectName("muted")

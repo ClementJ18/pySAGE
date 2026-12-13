@@ -112,7 +112,7 @@ class TestTheCave:
         code = sdw.build_code(0x1002E000)
         assert code.startswith(bytes.fromhex("535657"))
         assert code.endswith(bytes.fromhex("5f5e5bc3"))
-        assert bytes.fromhex("83c404") in code  # drops the "\r\n" slot
+        assert code.count(bytes.fromhex("83c404")) == 2  # drops the "" and "\r\n" slots
 
     def test_it_appends_rather_than_replacing_the_buffer(self):
         """The whole point: `EM_REPLACESEL` at the caret, never a whole-buffer write."""
@@ -124,6 +124,27 @@ class TestTheCave:
             sdw.EM_SCROLLCARET,
         ):
             assert b"\x68" + struct.pack("<I", message) in code
+
+    def test_it_lifts_the_text_limit_before_appending(self):
+        """EM_REPLACESEL stops at the edit control's default 32,767-character limit, so the limit
+        is lifted before the first append."""
+        code = sdw.build_code(0x1002E000)
+        lift = code.index(b"\x68" + struct.pack("<I", sdw.EM_SETLIMITTEXT))
+        replace = code.index(b"\x68" + struct.pack("<I", sdw.EM_REPLACESEL))
+        assert lift < replace
+        assert code[lift - 4 : lift] == b"\x6a\x00\x6a\x00"  # wParam 0: the maximum
+
+    def test_it_trims_whole_lines_from_the_top(self):
+        code = sdw.build_code(0x1002E000)
+        assert b"\x3d" + struct.pack("<I", sdw.TRIM_AT) in code  # cmp eax, TRIM_AT
+        assert b"\x2d" + struct.pack("<I", sdw.KEEP_CHARS) in code  # sub eax, KEEP_CHARS
+        for message in (sdw.EM_LINEFROMCHAR, sdw.EM_LINEINDEX):
+            assert b"\x68" + struct.pack("<I", message) in code
+        # EM_SETSEL(0, cut): lParam (eax) goes on first, then wParam 0.
+        assert bytes.fromhex("506a0068") + struct.pack("<I", sdw.EM_SETSEL) in code
+
+    def test_the_trim_leaves_room_to_append(self):
+        assert 0 < sdw.KEEP_CHARS < sdw.TRIM_AT
 
     def test_the_separator_is_a_terminated_crlf(self):
         assert struct.pack("<I", sdw.CRLF_IMMEDIATE) == b"\r\n\x00\x00"

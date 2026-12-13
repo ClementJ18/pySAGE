@@ -11,6 +11,7 @@ from sage_utils.installs import find_install
 from sage_utils.vfs import VirtualFileSystem
 from sage_worldbuilder import MapCategory, MapDocument
 from sage_worldbuilder.gamedata import GameContext, GameLayers, keep_game_data
+from sage_worldbuilder.templates import TemplateKind, template_named, use_templates
 
 
 def touch(root: Path, relative: str, text: str = "") -> Path:
@@ -207,3 +208,18 @@ def test_installed_game_archive_map_opens_read_only():
     assert document.read_only
     assert document.path is None
     assert document.title == archived.name
+
+
+def test_a_sagepatch_offers_the_script_actions_its_patches_add(tmp_path, stock_engine):
+    install = make_install(tmp_path / "install")
+    sagepatch = touch(
+        tmp_path, "mod.sagepatch", 'version = 3\n\n[[patches]]\nname = "map-transition"\n'
+    )
+    try:
+        problems = GameContext.open(GameLayers(install, sagepatch=sagepatch), None).apply_engine()
+        assert problems == []
+        assert template_named(TemplateKind.ACTION, "TRANSITION_TO_MAP") is not None
+        GameContext.open(GameLayers(install), None).apply_engine()
+        assert template_named(TemplateKind.ACTION, "TRANSITION_TO_MAP") is None
+    finally:
+        use_templates(())

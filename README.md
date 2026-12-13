@@ -39,7 +39,6 @@ Can be downloaded pre-packaged from here: https://www.moddb.com/games/battle-for
 | Project | What it is |
 | --- | --- |
 | [`sage_worldbuilder`](sage_worldbuilder/README.md) | A replacement for WorldBuilder, the BFME map editor: opens, edits and saves `.map` and `.bse` files against the installed game and its mods, with a top-down and a 3D view, terrain, texture, road, water, script, team and camera editing, and Jump To Game to launch what you are looking at. |
-| [`sage_wiki`](sage_wiki/README.md) | Desktop tool that updates Edain wiki infoboxes from parsed game data through the MediaWiki API. |
 | [`sage_ui`](sage_ui/README.md) | PyQt6 desktop browser for SAGE game data: load sources, search an object, see its resolved stats. |
 | [`sage_verify`](sage_verify/README.md) | Maphack detection: follows a replay playing back in a live client and checks every targeted order against the engine's own shroud grid - you cannot click what you cannot see. Also compares a running client's `binary-attest` hash against the `game.dat` it should be running. |
 | [`sage_test`](sage_test/README.md) | System tests that run against the real engine: declare a match and its starting objects, compile it into a `.map`, launch the game and assert on what it actually did. |
@@ -86,7 +85,7 @@ DLL is Windows-only, so other platforms use the byte-identical pure-Python compr
 
 Console scripts are installed for the CLI tools: `sage-ini`, `sage-lint`, `sage-live`,
 `sage-replay`, `sage-apt`, `sage-map`, `sage-save`, `sage-asset`, `sage-w3d`, `sage-cah`,
-`sage-patch`, `sage-verify`, `sage-vp6` (and the GUI scripts `sage-ui`, `sage-wiki`,
+`sage-patch`, `sage-verify`, `sage-vp6` (and the GUI scripts `sage-ui`,
 `sage-lint-ui`, `sage-asset-ui`, the SAGE Asset builder/combiner window, `sage-cah-ui`, the
 SAGE Custom Hero editor, and `sage-worldbuilder`, the map editor).
 

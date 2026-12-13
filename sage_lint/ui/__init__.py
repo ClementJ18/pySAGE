@@ -1,4 +1,4 @@
-"""PyQt6 desktop window over `sage_lint lint`, in the style of sage_ui / sage_wiki (see
+"""PyQt6 desktop window over `sage_lint lint`, in the style of sage_ui (see
 app.py). Built on the shared sage_utils widgets and theme."""
 
 from sage_utils.extras import package_version

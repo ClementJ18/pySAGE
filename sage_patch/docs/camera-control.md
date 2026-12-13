@@ -243,3 +243,18 @@ Projecting the live objects put a Gondor farm at (0.55, 0.51) of the screen, a R
 - **Whether `[eax+0x50]` is ever needed.** Skipping it works for position; a patch-side
   position-only command that also calls it remains the fallback if some map or camera mode
   turns out to render from a cached matrix.
+
+## 9. When a written position is drawn
+
+`m_pos` is drawn only when the 3D camera is rebuilt from it, by `0x0048B7B1`. `scrollBy` and the
+angle, pitch, height and zoom setters call it directly. `W3DView`'s per-frame update (`0x0048BCF2`)
+calls it at `0x0048C6E2` when its local flag `[ebp-0xD]` is set or `view+0x2439` is. The flag starts
+as `TheWritableGlobalData+0xEA6` (`0x0048BD04`) and the update raises it for its own reasons, such
+as a height or zoom still settling. With none of them raised, as in a match nobody has scrolled,
+the camera stays where it was however often `m_pos` is written.
+
+Do not set `+0xEA6` to raise it: the rebuild also reads that byte (`0x0048B8E6`, `0x0048B947`) and
+takes its field of view and orbit from `+0xEA8` / `+0xEAC` instead of the view. Replacing the load
+at `0x0048BD04` with `mov al, 1` raises only the local flag.
+`sage_test.camera.rebuild_camera_every_frame` does that in memory, and `sage_test.run` applies it to
+every writable match.

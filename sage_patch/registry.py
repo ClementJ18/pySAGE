@@ -122,7 +122,10 @@ from sage_patch.patches.experimental.hero_horde_death import HeroHordeDeathPatch
 from sage_patch.patches.experimental.hero_mana import HeroManaPatch
 from sage_patch.patches.experimental.hide_selection_details import HideSelectionDetailsPatch
 from sage_patch.patches.experimental.living_world_override import LivingWorldOverridePatch
-from sage_patch.patches.experimental.map_transition import MapTransitionPatch
+from sage_patch.patches.experimental.map_transition import (
+    MapTransitionPatch,
+    MapTransitionWorldbuilderPatch,
+)
 from sage_patch.patches.experimental.observer_all_commands import ObserverAllCommandsPatch
 from sage_patch.patches.experimental.ranged_stand_off import RangedStandOffPatch
 from sage_patch.patches.experimental.second_resource import SecondResourcePatch
@@ -380,6 +383,7 @@ _REGISTERED: tuple[type[Patch], ...] = (
     LifetimeFieldsPatch,
     LiveBridgePatch,
     MapTransitionPatch,
+    MapTransitionWorldbuilderPatch,
     LivingWorldOverridePatch,
     LanJoinBystandersPatch,
     LobbyFactionBytePatch,

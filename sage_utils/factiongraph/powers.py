@@ -15,9 +15,12 @@ from sage_utils.factiongraph.model import Power, Weapon
 from sage_utils.views import (
     display_name,
     modifier_view,
+    power_grants,
     safe,
     special_power_cooldown,
     special_power_view,
+    summoned_units,
+    upgrade_transforms,
 )
 
 
@@ -33,29 +36,12 @@ def _raw_token(module, field: str) -> str | None:
     return str(raw[-1] if isinstance(raw, list) else raw).split()[0]
 
 
-def _summon_targets(game, chain) -> list[tuple[str, str]]:
-    """The real objects a summon chain (`special_power_view`'s `summoned`) places, as
-    `(name, display)` pairs in first-seen order. Summon eggs - placeholders that auto-die and hatch
-    a payload - are descended through, not listed: the player cares about what hatches, not the egg.
-    """
-    out: list[tuple[str, str]] = []
-    seen: set[str] = set()
-
-    def walk(nodes) -> None:
-        for node in nodes:
-            children = node.get("summoned") or []
-            if children:  # a summon egg - skip it, descend to the objects it hatches
-                walk(children)
-                continue
-            name = node["name"]
-            # Drop FX/banner egg placeholders that hatch nothing navigable (the `…Egg` convention).
-            if name in seen or name.endswith("Egg"):
-                continue
-            seen.add(name)
-            out.append((name, _display(game, name)))
-
-    walk(chain)
-    return out
+def _summon_targets(game, tree) -> list[tuple[str, str]]:
+    """The units and hordes a summon tree (`special_power_view`'s `summoned`) leaves the player
+    with, as `(name, display)` pairs in first-seen order: eggs are opened and effect objects
+    dropped (`summoned_units`)."""
+    names = [name for unit in summoned_units(tree) for name in unit.names]
+    return [(name, _display(game, name)) for name in dict.fromkeys(names)]
 
 
 def _weapon_summary(weapon: dict) -> Weapon:
@@ -102,6 +88,19 @@ def _resolve_extra(game, obj, name: str, power: Power) -> None:
         owner = getattr(owner, "parent", None)
 
 
+def _resolve_granted_forms(game, name: str, power: Power) -> None:
+    """Add to `transforms_into` the forms units take by themselves once an upgrade this power
+    grants arrives (a spellbook power that turns a hero into a new form). A form with no
+    display name is an internal helper object, not something a player recognises, and is left
+    out."""
+    for upgrade in power_grants(game, name):
+        for form in upgrade_transforms(game, upgrade):
+            display = _display(game, form)
+            if display == form or form in {n for n, _ in power.transforms_into}:
+                continue
+            power.transforms_into.append((form, display))
+
+
 def _primary_kind(power: Power) -> str:
     """A coarse label from what resolved (the UI renders every populated field regardless)."""
     if power.creates:
@@ -131,5 +130,6 @@ def resolve_power(game, obj, name: str, display: str, effect: str = "") -> Power
     elif view["kind"] == "modifier" and view["modifier"] is not None:
         power.modifiers = safe(lambda: _modifier_rows(view["modifier"]), [])
     _resolve_extra(game, obj, name, power)
+    _resolve_granted_forms(game, name, power)
     power.kind = _primary_kind(power)
     return power

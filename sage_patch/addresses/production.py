@@ -239,6 +239,19 @@ __all__ = [
     "PRODUCTION_INTERFACE_ID_COUNTER",
     "PRODUCTION_INTERFACE_OFFSET",
     "PRODUCTION_INTERFACE_QUEUE_LENGTH",
+    "COMMAND_SET_BUTTONS",
+    "COMMAND_SET_UPGRADE_CLEAR_OVERRIDE_CALL",
+    "COMMAND_SET_UPGRADE_SET_OVERRIDE_CALL",
+    "OBJECT_SET_COMMAND_SET_STRING_OVERRIDE",
+    "PRODUCTION_ENTRY_HORDE_FILL",
+    "PRODUCTION_ENTRY_ID",
+    "PRODUCTION_ENTRY_KIND_UNIT",
+    "PRODUCTION_ENTRY_KIND_UPGRADE",
+    "PRODUCTION_ENTRY_TEMPLATE",
+    "PRODUCTION_ENTRY_UPGRADE",
+    "PRODUCTION_INTERFACE_CANCEL_UNIT_SLOT",
+    "PRODUCTION_INTERFACE_CANCEL_UPGRADE_SLOT",
+    "PRODUCTION_INTERFACE_QUEUE_HEAD",
     "CAN_MAKE_RESULT_NO_MONEY",
     "CAN_MAKE_RESULT_OK",
     "COMMAND_FOUNDATION_CONSTRUCT",
@@ -890,3 +903,36 @@ CAN_MAKE_RESULT_OK = 0
 CAN_MAKE_RESULT_NO_MONEY = 2
 #: `Command = FOUNDATION_CONSTRUCT` on a `CommandButton` (`COMMAND_BUTTON_COMMAND`).
 COMMAND_FOUNDATION_CONSTRUCT = 1
+
+# A queued entry's payload, and the interface's cancels by vtable slot.
+
+#: `ProductionEntry`: the `ThingTemplate` a unit or revive entry builds, the `UpgradeTemplate` an
+#: upgrade entry researches, and the production id `cancelUnitCreate` matches on (the three fields
+#: `PRODUCTION_CANCEL_ALL` and `countUnitTypeInQueue` (`0x008A056C`) read). `+0x34` is set when a
+#: horde entry has been rewritten to fill in its members (`PRODUCTION_HORDE_ENTRY_REWRITE`).
+PRODUCTION_ENTRY_TEMPLATE = 0x08
+PRODUCTION_ENTRY_UPGRADE = 0x0C
+PRODUCTION_ENTRY_ID = 0x10
+PRODUCTION_ENTRY_HORDE_FILL = 0x34
+PRODUCTION_ENTRY_KIND_UNIT = 1
+PRODUCTION_ENTRY_KIND_UPGRADE = 2
+#: The queue head as an interface offset (module `+0x28`, `PRODUCTION_QUEUE_HEAD`).
+PRODUCTION_INTERFACE_QUEUE_HEAD = 0x08
+#: `cancelUnitCreate(productionID)` (`PRODUCTION_CANCEL_UNIT`) and `cancelUpgrade(upgradeTemplate)`
+#: (`PRODUCTION_CANCEL_UPGRADE`) as interface vtable offsets; both `__thiscall`, `ret 4`.
+PRODUCTION_INTERFACE_CANCEL_UNIT_SLOT = 0x28
+PRODUCTION_INTERFACE_CANCEL_UPGRADE_SLOT = 0x10
+
+# CommandSetUpgrade's command-set writes.
+
+#: `Object::setCommandSetStringOverride(const AsciiString *)` - `__thiscall`, `ret 4`. Writes the
+#: override at `Object+0x43C` that `OBJECT_GET_COMMAND_SET_STRING` falls back to.
+OBJECT_SET_COMMAND_SET_STRING_OVERRIDE = 0x00693B94
+#: Its calls in `CommandSetUpgrade::upgradeImplementation` (the module's `CommandSet`) and
+#: `::unUpgradeImplementation` (the empty string, back to the template's set). Both are `ecx` =
+#: the object and one pushed argument.
+COMMAND_SET_UPGRADE_SET_OVERRIDE_CALL = 0x008B7C82
+COMMAND_SET_UPGRADE_CLEAR_OVERRIDE_CALL = 0x008B7D4B
+#: `CommandSet::m_command[]`, the button array `COMMAND_SET_GET_COMMAND_BUTTON` indexes. Its length
+#: is the immediate at `COMMAND_SET_CAPACITY_IMMEDIATE` (33 stock).
+COMMAND_SET_BUTTONS = 0x14

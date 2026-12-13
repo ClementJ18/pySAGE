@@ -9,7 +9,10 @@ import pytest
 from sage_patch import addresses as ad
 from sage_patch.asm import Asm
 from sage_patch.patches.experimental import castle_prefab as cp
+from sage_patch.patches.utils import script_actions as sa
 from sage_patch.utils import u32
+
+from .test_script_actions_emulated import run_registrar
 
 pytest.importorskip("unicorn", reason="the cave emulator requires the patch extra")
 from unicorn import UC_ARCH_X86, UC_HOOK_CODE, UC_MODE_32, Uc  # noqa: E402
@@ -204,37 +207,15 @@ def test_full_table_declines_and_malformed_action_is_noop() -> None:
 
 @pytest.mark.parametrize("worldbuilder", [False, True])
 def test_runtime_template_registration(worldbuilder: bool) -> None:
-    e = Engine()
-    a = cp._emit(e.BASE, worldbuilder=worldbuilder)
-    e.cpu.mem_write(e.BASE, a.finish())
-    owner = 0x2100000
-    e.cpu.mem_map(owner, 0x20000)
-    e.cpu.reg_write(UC_X86_REG_ESP, e.STACK)
-    e.cpu.reg_write(UC_X86_REG_ESI, owner)
-    e.cpu.reg_write(UC_X86_REG_EBP, e.STACK + 0x100)
-    e.write(e.STACK + 0xF8, owner)
-    e.write(e.STACK, e.STOP)
-    e.write(e.STACK + 4, 0)
-    setter = ad.WORLDBUILDER_ASCIISTRING_SET if worldbuilder else 0x40618C
-    strings: dict[int, str] = {}
-
-    def set_string(cpu: Uc, addr: int, size: int, user: object) -> None:
-        if addr == setter:
-            src = e.read(cpu.reg_read(UC_X86_REG_ESP) + 4)
-            if src:
-                text = bytes(cpu.mem_read(src, 100)).split(b"\0")[0].decode("ascii")
-                strings[cpu.reg_read(UC_X86_REG_ECX)] = text
-            e._return(4)
-
-    e.cpu.hook_add(UC_HOOK_CODE, set_string)
-    e.cpu.emu_start(a.label_va("register"), e.STOP, count=20000)
+    setter = ad.WORLDBUILDER_ASCIISTRING_SET if worldbuilder else ad.SCRIPT_TEMPLATE_STRING_SET
+    records = run_registrar(sa.build_registrar(0x1000000, cp.SPECS, setter))
     for i, action_id in enumerate(cp.ACTION_IDS):
-        record = owner + 0x20 + action_id * 0x80
-        assert strings[record + 0xC] == cp.ACTION_NAMES[i]
-        assert strings[record + 4].startswith("Base/")
-        assert e.read(record + 0x48) == 3
-        assert tuple(e.read(record + 0x4C + j * 4) for j in range(3)) == (14, 54, 10)
-    assert e.cpu.reg_read(UC_X86_REG_ESP) == e.STACK + 8
+        record = records[action_id]
+        assert record.strings[0xC] == cp.ACTION_NAMES[i]
+        assert record.strings[4].startswith("Base/")
+        assert record.dwords[0] == 3
+        assert record.dwords[0x48] == 3
+        assert tuple(record.dwords[0x4C + j * 4] for j in range(3)) == (14, 54, 10)
 
 
 def test_rejected_second_request_preserves_delayed_choice() -> None:

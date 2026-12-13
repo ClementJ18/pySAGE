@@ -361,6 +361,42 @@ on a unit riding a siege ladder and on a wall-scaling hero. If none of them pass
 `0x006F07DD`, the gate can drop the `KindOf` test entirely and refuse every wall-height promotion
 in this arm.
 
-**Still to confirm in game.** The patch is statically verified only. The test is the one that
-motivated the gate: drive a siege engine up a castle ramp with the patch applied and check it still
-reaches the walkway, then walk one along the outside of a wall and check it no longer pops up.
+## 8. Putting the refused engine back outside
+
+Refusing the lift alone leaves the siege engine at ground level with its centre inside the wall's
+footprint. The cells there are clear on the ground grid (type 0, carrying the wall's layer), and
+only the band's edge cells differ, so nothing stops it at ground level: an Angmar ram was seen
+inside a `RohanCastleWall`, heading across it toward the castle.
+
+So the refusal also moves it. `Pathfinder::adjustToNearestGroundCell` (`0x006EF0C1`, `__thiscall`,
+`ret 4`, no caller in the stock image) spirals out from a `Coord3D` (`0x006EC2AF`, at most `AIData`
+`MaxCellsAdjustToNearestGroundCell`, 400 in Edain) to the nearest cell whose layer field is 1,
+and rewrites the point to `(cell * 10 + 1.0, ..., ground height)`. It does not test the cell's
+type, so the cave checks the cell with the test `adjustToNearestValidCell` uses (`0x006E88B1`:
+not bit 18, not water, cliff, obstacle or impassable), then calls `Object::setPosition`
+(`0x0070C201`). No such cell found, or the one found fails the test: the engine stays where it is.
+
+`adjustToNearestValidCell` (`0x006EF173`) itself is no use here: its test ignores the layer, so a
+wall's band counts as valid.
+
+The move does not stick on its own. A locomotor integrates its own transform at `Locomotor+0x68`
+and writes it to the object every frame (`0x005E91A1`: `lea eax, [edi+0x68]; push eax; mov ecx,
+esi; call Object::setTransformMatrix` at `0x0070BA76`, `esi` the object, `edi` the locomotor), so a
+`setPosition` made in between is overwritten by the next step from the old place. Driving never
+asks `validMovementPosition` either. The step itself is where the patch keeps the engine out: a
+`MACHINE` on layer 1, not a `SIEGE_TOWER`, whose step ends on a ground cell stamped 17..64
+(`Pathfinder::getCell(1, trunc(x / 10), trunc(y / 10))`, `0x005E2E9C`, `ret 0xC`) while its
+current cell is not, keeps its position: the locomotor's translation is set back to the object's
+before the stock write, and the turn is kept. One already inside may drive, so it can leave.
+Gate passages are layer-1 cells (only the wall and tower pieces stamp a wall layer), so own siege
+engines still drive through open gates.
+
+`Pathfinder::validMovementPosition` (`0x006EA4E7`, `__thiscall`, `(pos, layer, surfaces, obj)`,
+`ret 0x10`) also gets the ground rule at `0x006EA52E`: a `MACHINE` on layer 1 over a cell stamped
+17..63 is not valid, so a path is not planned to stand there. The shared cell test `0x006E8200`
+cannot carry the rule: it is not told the layer, and a wall's cells serve both the ground and the
+wall top.
+
+**Still to confirm in game.** The refusal and the push-out are confirmed live; the locomotor check
+is statically and emulator tested only. Check: a ram that comes to a wall at an angle while
+attacking stays outside it and still hits it.

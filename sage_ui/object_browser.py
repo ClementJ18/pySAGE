@@ -25,14 +25,11 @@ from PyQt6.QtWidgets import (
 )
 
 from sage_utils.factiongraph import FactionGraph, Power
-from sage_utils.views import clean_text, display_name, safe
+from sage_utils.views import clean_text, display_name, worldbuilder_path
 from sage_utils.widgets import CopyableLabel as QLabel
 from sage_utils.widgets import resource_path
 
 ICON_FILE = "icon.ico"
-
-_NO_SIDE = "Civilian"  # objects with no Side are sideless civilians in-game
-_NO_SORTING = "NONE"  # objects with no EditorSorting (the engine's default)
 
 
 def group_objects(game) -> dict[str, dict[str, list[tuple[str, str]]]]:
@@ -41,9 +38,7 @@ def group_objects(game) -> dict[str, dict[str, list[tuple[str, str]]]]:
     Objects with no Side fall under "Civilian"; those with no EditorSorting under "NONE"."""
     groups: dict[str, dict[str, list[tuple[str, str]]]] = {}
     for obj in game.objects.values():
-        side = safe(lambda o=obj: o.Side) or _NO_SIDE
-        sorting = safe(lambda o=obj: o.EditorSorting)
-        sorting_name = getattr(sorting, "name", None) or _NO_SORTING
+        side, sorting_name = worldbuilder_path(obj)
         # Lead with the raw template name, then the localized display name in brackets.
         shown = display_name(game, obj)
         label = f"{obj.name}  ({shown})" if shown else obj.name

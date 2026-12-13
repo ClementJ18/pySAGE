@@ -1,12 +1,13 @@
 """A script action that loads another map without leaving the session, so one scenario can span
 several map files.
 
-It reuses the stock `PLAYER_ASSIMILATE_WITH_ARMY_BY_NAME` action, which does nothing unpatched,
-reading the destination map from its army-name slot. Single player only. The local player's army
-carries across with veterancy, upgrades and health, as do script counters, timers and flags, and the
-player's money, command-point ceiling and spellbook currency. Special-power cooldowns do not. It
-edits `GameLogic::update`'s first five bytes, which `live-bridge` also takes, so the two cannot be
-combined.
+It is a new action, `TRANSITION_TO_MAP`, added through the script action framework
+(`..utils.script_actions`) in the slot of the stock `PLAYER_ASSIMILATE_WITH_ARMY_BY_NAME` (540),
+which does nothing unpatched. `map-transition-wb` gives the editor the same template. Single
+player only. The local player's army carries across with veterancy, upgrades and health, as do
+script counters, timers and flags, and the player's money, command-point ceiling and spellbook
+currency. Special-power cooldowns do not. It edits `GameLogic::update`'s first five bytes, which
+`live-bridge` also takes, so the two cannot be combined.
 
 Derivation: `../../docs/map-transition.md`.
 """
@@ -84,10 +85,19 @@ from ...addresses import (
 )
 from ...asm import JE, JGE, JL, JLE, JNE, Asm
 from ...patcher import Patch
-from ...utils import allocate_section, apply_byte_patch, find_section, va_to_offset
+from ...utils import apply_byte_patch, find_section, va_to_offset
+from ..utils.script_actions import (
+    ScriptActionSpec,
+    ScriptActionWorldbuilderPatch,
+    build_action_section,
+    catalogue_rows,
+    install_actions,
+    verify_actions,
+)
 
 __all__ = [
     "ACTION_ID",
+    "ACTION_NAME",
     "ANCHORS",
     "CODE_OFF",
     "NAME_MAX",
@@ -116,6 +126,9 @@ __all__ = [
     "SECTION_NAME",
     "TABLE_SLOT_VA",
     "MapTransitionPatch",
+    "MapTransitionWorldbuilderPatch",
+    "SPEC",
+    "WB_SECTION_NAME",
     "build_section",
     "entry_points",
 ]
@@ -132,10 +145,25 @@ _CHARACTERISTICS = 0x20 | 0x20000000 | 0x40000000 | 0x80000000
 #: map can trigger a transition by accident - which `LIVING_WORLD_DESPAWN_ARMY` (365) and
 #: `MAP_REVEAL_IN_TRIGGER` (553) cannot promise, each having one live occurrence.
 #:
-#: Its stock parameters are a player and a string, so a mapper places it in WorldBuilder under that
-#: name and types the destination in the string slot. This build reads only the string; the player
-#: slot is what a later layer uses to say whose army carries.
+#: The action keeps the stock template's parameter types, a player and a string. The loader
+#: resolves actions by name (`0x007B69E2`), so a map placed against the stock
+#: `PLAYER_ASSIMILATE_WITH_ARMY_BY_NAME` before this action had its own loads that action as
+#: `NO_OP`: place it again as `TRANSITION_TO_MAP`. This build reads only the string; the player slot
+#: is what a later layer uses to say whose army carries.
 ACTION_ID = 540
+ACTION_NAME = "TRANSITION_TO_MAP"
+SPEC = ScriptActionSpec(
+    action_id=ACTION_ID,
+    name=ACTION_NAME,
+    ui_name="Map_/Load another map, carrying the local player's army.",
+    sentence=("Carry ", "'s army to the map named ", "."),
+    parameters=(11, 10),  # PLAYER_NAME, TEXT_STRING
+    body="action",
+    # The body checks its own count and string, and accepts maps that store extra arguments.
+    guard=False,
+    owner="map-transition",
+)
+WB_SECTION_NAME = ".maptrwb"
 
 PENDING_OFF = 0x00
 #: The mode the session had when the transition was asked for, held across the trip through the
@@ -251,7 +279,20 @@ _PLAYER_STATE_FIELDS = (
 
 
 def _emit(base_va: int) -> Asm:
-    """Lay out both routines, returning the emitter so callers can read the labels back."""
+    """Lay out both routines, returning the emitter so callers can read the labels back. It
+    starts at `CODE_OFF`, past the state, which is where the cave puts it."""
+    a = Asm(base_va + CODE_OFF)
+    _emit_code(a, base_va)
+    return a
+
+
+def _emit_into(a: Asm) -> None:
+    """The patch's own part of the cave: the state, then the code, at the cave's base."""
+    a.emit(bytes(CODE_OFF))
+    _emit_code(a, a.base_va)
+
+
+def _emit_code(a: Asm, base_va: int) -> None:
     pending_va = base_va + PENDING_OFF
     saved_mode_va = base_va + SAVED_MODE_OFF
     name_va = base_va + NAME_OFF
@@ -264,8 +305,6 @@ def _emit(base_va: int) -> Asm:
     sciences_va = player_state_va + PLAYER_STATE_SCIENCES
     mask_va = player_state_va + PLAYER_STATE_UPGRADE_MASK
     scratch_va = player_state_va + PLAYER_STATE_UPGRADE_SCRATCH
-
-    a = Asm(base_va + CODE_OFF)
 
     _emit_record_one(a, count_va, records_va)
     _emit_snapshot(a, count_va)
@@ -282,7 +321,6 @@ def _emit(base_va: int) -> Asm:
     _emit_at_shell(a, name_va, pending_va, saved_mode_va)
     _emit_arriving(a, pending_va, saved_mode_va)
     _emit_post(a)
-    return a
 
 
 def _emit_record_one(a: Asm, count_va: int, records_va: int) -> None:
@@ -986,8 +1024,9 @@ def _emit_post(a: Asm) -> None:
 
 
 def build_section(base_va: int) -> bytes:
-    """The whole section: the pending flag and name buffer, then both entry points."""
-    return b"\x00" * CODE_OFF + _emit(base_va).finish()
+    """The whole section: the pending flag and name buffer, both entry points, then what the
+    script action framework adds - the action's template and its registrar."""
+    return build_action_section(base_va, (SPEC,), _emit_into).finish()
 
 
 def entry_points(base_va: int) -> tuple[int, int]:
@@ -1003,40 +1042,39 @@ class MapTransitionPatch(Patch):
     experimental = True
     description = (
         "A script action that loads another map without leaving the session, so a scenario can "
-        "span several map files. No INI change: in WorldBuilder's action browser take "
-        "Player_ -> 'Assimilates player with an army by name.', which does nothing in the "
-        "unpatched engine, and type the destination map's folder name into the army-name slot - "
-        "the line reads 'Set <player> to be assimilated by army <name>.' and only the name is "
-        "read. Single player only. The local player's army carries across with veterancy, "
-        "upgrades and health - what counts as the army is KindOf ARMY_SUMMARY, so units and "
-        "hordes carry and structures do not - and so do script counters, timers and flags by "
-        "name and scope, and the player's resources, command-point ceiling, spellbook points, "
-        "purchased sciences and completed upgrades. Special-power cooldowns are out of scope, so "
-        "powers arrive ready; the hero revival ledger does not carry yet"
+        "span several map files. No INI change: apply map-transition-wb to WorldBuilder, take "
+        "Map_ -> 'Load another map, carrying the local player's army.' and type the destination"
+        " map's folder name - the line reads 'Carry <player>'s army to the map named <name>.' "
+        "and only the name is read. Single player only. The local player's army carries across "
+        "with veterancy, upgrades and health - what counts as the army is KindOf ARMY_SUMMARY, "
+        "so units and hordes carry and structures do not - and so do script counters, timers "
+        "and flags by name and scope, and the player's resources, command-point ceiling, "
+        "spellbook points, purchased sciences and completed upgrades. Special-power cooldowns "
+        "are out of scope, so powers arrive ready; the hero revival ledger does not carry yet"
     )
+
+    def script_templates(self) -> tuple[dict[str, object], ...]:
+        return catalogue_rows((SPEC,))
 
     def apply(self, data: bytearray) -> None:
         hook_off = va_to_offset(data, HOOK_VA)
         if hook_off is None:
             raise ValueError(f"{HOOK_VA:#010x} is not mapped - not the expected build")
-        slot_off = va_to_offset(data, TABLE_SLOT_VA)
-        if slot_off is None:
-            raise ValueError(f"{TABLE_SLOT_VA:#010x} is not mapped - not the expected build")
-        # Prove the engine dispatches to the function being hooked, that the action id is still a
-        # stub, and that the addresses the cave returns into hold what it was written against.
+        # Prove the engine dispatches to the function being hooked and that the addresses the
+        # cave returns into hold what it was written against; `install_actions` proves the
+        # action id is still a stub and checks the hook site before it writes anything.
         self._check_dispatch(data)
         self._check_anchors(data)
-        section_va = allocate_section(data, SECTION_NAME, build_section, _CHARACTERISTICS)
-        action_va, hook_va = entry_points(section_va)
-
-        apply_byte_patch(
+        a = install_actions(
             data,
-            slot_off,
-            TABLE_SLOT_STOCK,
-            struct.pack("<I", action_va),
-            f"script action {ACTION_ID} stub -> map-transition cave",
+            section_name=SECTION_NAME,
+            specs=(SPEC,),
+            emit_bodies=_emit_into,
+            characteristics=_CHARACTERISTICS,
+            note=self.name,
+            anchors={HOOK_VA: HOOK_ORIGINAL},
         )
-        jump = b"\xe9" + struct.pack("<i", hook_va - (HOOK_VA + 5))
+        jump = b"\xe9" + struct.pack("<i", a.label_va("hook") - (HOOK_VA + 5))
         apply_byte_patch(
             data,
             hook_off,
@@ -1074,21 +1112,12 @@ class MapTransitionPatch(Patch):
                 )
 
     def verify(self, data: bytes | bytearray) -> list[str]:
-        problems: list[str] = []
-        located = find_section(data, SECTION_NAME)
-        if located is None:
-            return [f"{SECTION_NAME} section is absent"]
-        section_va, _, _ = located
-        action_va, hook_va = entry_points(section_va)
-
-        slot_off = va_to_offset(data, TABLE_SLOT_VA)
-        if slot_off is None:
-            return [f"{TABLE_SLOT_VA:#010x} is not mapped by any section"]
-        slot = struct.unpack_from("<I", data, slot_off)[0]
-        if slot != action_va:
-            problems.append(
-                f"script action {ACTION_ID} dispatches to {slot:#010x}, expected {action_va:#010x}"
-            )
+        problems, a = verify_actions(
+            data, section_name=SECTION_NAME, specs=(SPEC,), emit_bodies=_emit_into
+        )
+        if a is None:
+            return problems
+        hook_va = a.label_va("hook")
 
         off = va_to_offset(data, HOOK_VA)
         if off is None:
@@ -1107,3 +1136,16 @@ class MapTransitionPatch(Patch):
             return None
         patch = cls()
         return patch if not patch.verify(data) else None
+
+
+class MapTransitionWorldbuilderPatch(ScriptActionWorldbuilderPatch):
+    name = "map-transition-wb"
+    author = "officialNecro"
+    experimental = True
+    description = (
+        "Worldbuilder.exe (not game.dat): offer map-transition's TRANSITION_TO_MAP action under "
+        "Map_ -> 'Load another map, carrying the local player's army.', reading 'Carry <player>'s "
+        "army to the map named <name>.'"
+    )
+    section_name = WB_SECTION_NAME
+    actions = (SPEC,)

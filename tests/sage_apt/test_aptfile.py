@@ -2,6 +2,7 @@
 a pristine game file, not a re-export) plus data-free unit tests for the flag
 conversions."""
 
+import re
 import shutil
 from collections import Counter
 from pathlib import Path
@@ -145,6 +146,31 @@ def test_failed_compile_leaves_no_output(workdir, spellstore_xml):
         xml_to_apt(spellstore_xml)
     assert not apt_path.exists()
     assert not const_path.exists()
+
+
+_CHARACTER = re.compile(r'^  <(\w+) id="(\d+)"(?:[^\n]*/>\n|.*?^  </\1>\n)', re.M | re.S)
+
+
+def test_a_character_out_of_id_order_is_refused(spellstore_xml):
+    """The compiler numbers characters by position: moving one ahead of its predecessor would
+    renumber both, so it is refused rather than compiled."""
+    text = spellstore_xml.read_text(encoding="utf-8")
+    *_, before, last = _CHARACTER.finditer(text)
+    swapped = (
+        text[: before.start()] + last[0] + before[0] + text[before.end() : last.start()]
+    ) + text[last.end() :]
+    spellstore_xml.write_text(swapped, encoding="utf-8")
+    with pytest.raises(AptError, match=rf'<{last[1]} id="{last[2]}"> is character {before[2]}'):
+        xml_to_apt(spellstore_xml)
+
+
+def test_a_gap_in_the_ids_is_refused(spellstore_xml):
+    text = spellstore_xml.read_text(encoding="utf-8")
+    *_, removed, after = _CHARACTER.finditer(text)
+    spellstore_xml.write_text(text[: removed.start()] + text[removed.end() :], encoding="utf-8")
+    with pytest.raises(AptError, match="id order, with no gaps"):
+        xml_to_apt(spellstore_xml)
+    assert int(after[2]) == int(removed[2]) + 1
 
 
 def test_po_flags_round_trip():

@@ -380,3 +380,10 @@ def test_index_stored_values_read_by_name():
     assert indexed_names(ScriptArgumentType.BOUNDARY_NAME, {"boundaries": ["Orange"]}) == (
         "Orange",
     )
+
+
+def test_a_stored_item_resolves_by_name_as_the_game_does():
+    move = new_item(action("MOVE_NAMED_UNIT_TO"))
+    move.internal_name = (AssetPropertyType.AsciiString, 0, "NO_SUCH_ACTION")
+    assert item_template(move, TemplateKind.ACTION) is None  # the game loads it as a no-op
+    assert "NO_SUCH_ACTION" in item_text(move, TemplateKind.ACTION)

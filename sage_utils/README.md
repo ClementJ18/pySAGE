@@ -13,8 +13,8 @@ Two layers:
   live status line a command-line run prints while it works), and the `cli` / `skill`
   command plumbing.
 - **Shared Qt pieces** - `styles`, `widgets` and `findings`, the desktop chrome shared by
-  every SAGE front end ([`sage_ui`](../sage_ui), [`sage_wiki`](../sage_wiki), the SAGE Lint
-  window and the Edain Linter). Notably:
+  every SAGE front end ([`sage_ui`](../sage_ui), the SAGE Lint
+  window, and pySAGE-edain's Edain Linter and Edain Wiki Assistant). Notably:
   - `widgets.SourcesPanel` - the ordered, collapsible list of data sources.
   - `widgets.SourceLoader` - the one controller behind every "load these sources" flow:
     it persists the list, disables Load, reports progress to a status label and runs the

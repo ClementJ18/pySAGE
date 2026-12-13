@@ -143,6 +143,7 @@ from sage_patch.patches.utils import map_weather as dw
 from sage_patch.patches.utils import map_weather as wb
 from sage_patch.patches.utils import model_conditions as mc
 from sage_patch.patches.utils import modifier_types as mt
+from sage_patch.patches.utils import script_actions
 from sage_patch.patches.utils import token_lists as tl
 from sage_patch.patches.utils import weapon_set_flags as ws
 from sage_patch.patches.worldbuilder import worldbuilder_mod as wbm
@@ -582,6 +583,8 @@ def wall_layer_promotion_image() -> bytearray:
         {
             **{va: stock for va, stock, _args in wlp.HOOK_SITES},
             **wlp.ANCHORS,
+            wlp.VALID_MOVEMENT_WALL_LAYER_TEST: wlp.VALID_MOVEMENT_WALL_LAYER_TEST_BYTES,
+            wlp.LOCOMOTOR_APPLY_TRANSFORM: wlp.LOCOMOTOR_APPLY_TRANSFORM_BYTES,
         }
     )
 
@@ -2241,11 +2244,13 @@ def map_transition_image() -> bytearray:
 
     Sparse: the hooked `GameLogic::update` entry, the script-action jump-table slot that must
     still hold the shared epilogue, the epilogue itself, and the vtable slot the patch checks
-    before hooking. The stolen prologue and the instruction the cave returns to are contiguous,
+    before hooking, and the action-template initializer the script action framework's host takes
+    over. The stolen prologue and the instruction the cave returns to are contiguous,
     so they are planted as one blob.
     """
     return _sparse_image(
         {
+            **script_actions.GAME_HOST_STOCK,
             mtr.HOOK_VA: mtr.HOOK_ORIGINAL + mtr.ANCHORS[mtr.HOOK_RETURN_VA],
             mtr.TABLE_SLOT_VA: mtr.TABLE_SLOT_STOCK,
             ad.SCRIPT_ACTION_EPILOGUE: mtr.ANCHORS[ad.SCRIPT_ACTION_EPILOGUE],

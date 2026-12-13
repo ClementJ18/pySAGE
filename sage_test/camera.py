@@ -26,9 +26,21 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 
-from sage_patch.addresses.ui import THE_TACTICAL_VIEW, VIEW_POSITION_OFFSET
+from sage_live.backends.live_patch import LiveProcess
+from sage_patch.addresses.ui import (
+    THE_TACTICAL_VIEW,
+    VIEW_HEIGHT_ABOVE_GROUND,
+    VIEW_POSITION_OFFSET,
+    VIEW_UPDATE_REBUILD_FLAG,
+    VIEW_UPDATE_REBUILD_FLAG_BYTES,
+)
 
-__all__ = ["CameraFollow", "tactical_view_mover"]
+__all__ = [
+    "CameraFollow",
+    "rebuild_camera_every_frame",
+    "set_camera_height",
+    "tactical_view_mover",
+]
 
 Point = tuple[float, float, float]
 Mover = Callable[[Point], bool]
@@ -47,6 +59,41 @@ DEFAULT_TIME_CONSTANT = 0.35
 #: The longest a prediction is carried past the last aim. A target that stopped is noticed at the
 #: next aim anyway; this only keeps a stale velocity from running away.
 MAX_EXTRAPOLATION_S = 1.5
+
+
+#: `mov al, 1`, padded to the length of the load it replaces.
+_REBUILD_ALWAYS = bytes.fromhex("b001") + b"\x90" * (len(VIEW_UPDATE_REBUILD_FLAG_BYTES) - 2)
+
+
+def rebuild_camera_every_frame(process: LiveProcess) -> bool:
+    """Make the running game draw from the look-at point it was given, with no player input.
+
+    A written look-at point is only drawn once something asks the view to rebuild its 3D camera,
+    which in a game nobody has scrolled is nothing at all (`sage_patch/docs/camera-control.md` §9).
+    This changes the process in memory, never the file. True when it is in force, False when the
+    site holds neither the stock bytes nor these.
+    """
+    process.suspend()
+    try:
+        current = process.read(VIEW_UPDATE_REBUILD_FLAG, len(VIEW_UPDATE_REBUILD_FLAG_BYTES))
+        if current == _REBUILD_ALWAYS:
+            return True
+        if current != VIEW_UPDATE_REBUILD_FLAG_BYTES:
+            return False
+        return process.write_code(VIEW_UPDATE_REBUILD_FLAG, _REBUILD_ALWAYS)
+    finally:
+        process.resume()
+
+
+def set_camera_height(process: LiveProcess, height: float) -> bool:
+    """Ask the running game's camera to sit `height` above the ground, as zooming does: the view
+    eases to it over a second or two, and the map's `cameraMaxHeight` still caps it. False when
+    there is no view yet."""
+    raw = process.read(THE_TACTICAL_VIEW, 4)
+    view = struct.unpack("<I", raw)[0] if raw and len(raw) == 4 else 0
+    if not view:
+        return False
+    return bool(process.write(view + VIEW_HEIGHT_ABOVE_GROUND, struct.pack("<f", height)))
 
 
 def tactical_view_mover(process) -> Mover:

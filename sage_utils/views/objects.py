@@ -1,5 +1,5 @@
-"""Whole-object views: economy stats, resource production, and the identity/upgrade
-summary a detail panel starts from."""
+"""Whole-object views: economy stats, resource production, WorldBuilder placement, and the
+identity/upgrade summary a detail panel starts from."""
 
 from sage_ini.model.behaviors import AutoDepositUpdate, TerrainResourceBehavior
 from sage_ini.model.state import find_upgrades, has_kindof
@@ -17,6 +17,19 @@ def build_cost_view(obj) -> dict:
         "CommandPoints": safe(lambda: obj.CommandPoints),
         "BountyValue": safe(lambda: obj.BountyValue),
     }
+
+
+NO_SIDE = "Civilian"  # objects with no Side are sideless civilians in-game
+NO_SORTING = "NONE"  # objects with no EditorSorting (the engine's default)
+
+
+def worldbuilder_path(obj) -> tuple[str, str]:
+    """`(side, sorting)`: where WorldBuilder's object tree files `obj`, from its `Side` and
+    first `EditorSorting` flag, with `NO_SIDE` / `NO_SORTING` for an object missing either."""
+    side = safe(lambda: obj.Side) or NO_SIDE
+    flags = safe(lambda: obj.EditorSorting) or []
+    sorting = getattr(flags[0], "name", str(flags[0])) if flags else NO_SORTING
+    return str(side), sorting
 
 
 def resource_production_view(obj) -> dict:

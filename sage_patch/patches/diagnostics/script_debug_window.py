@@ -4,7 +4,9 @@ Targets `DebugWindowLite.dll`, not `game.dat`. The dialog rebuilds the window te
 message logged so far on each new line, so logging cost grows quadratically and stalls the game on
 script-heavy maps. The `call updateDisplay` in its append method (`0x100034C5`) goes to a `.dbgwnd`
 cave that appends the line with `EM_REPLACESEL`; both exports (`AppendMessage`,
-`AppendMessageAndPause`) funnel through it. Reloc-free.
+`AppendMessageAndPause`) funnel through it. The cave lifts the edit control's 32K text limit and,
+past `TRIM_AT` characters, deletes whole lines from the top until about `KEEP_CHARS` remain, so the
+box always shows the newest lines. Reloc-free.
 
 Derivation: `../docs/script-debug-window.md`.
 """
@@ -13,7 +15,7 @@ from __future__ import annotations
 
 import struct
 
-from ...asm import JB, JE, Asm
+from ...asm import JB, JBE, JE, Asm
 from ...patcher import Patch
 from ...utils import allocate_section, apply_byte_patch, find_section, va_to_offset
 
@@ -22,8 +24,10 @@ __all__ = [
     "DIALOG_APPEND_MESSAGE",
     "HOOK_ORIGINAL",
     "HOOK_VA",
+    "KEEP_CHARS",
     "SECTION_NAME",
     "ScriptDebugWindowPatch",
+    "TRIM_AT",
     "UPDATE_DISPLAY",
     "build_code",
 ]
@@ -63,7 +67,16 @@ SSO_LIMIT = 0x10
 WM_GETTEXTLENGTH = 0x000E
 EM_SETSEL = 0x00B1
 EM_SCROLLCARET = 0x00B7
+EM_LINEINDEX = 0x00BB
 EM_REPLACESEL = 0x00C2
+EM_SETLIMITTEXT = 0x00C5
+EM_LINEFROMCHAR = 0x00C9
+
+#: Text length, in characters, past which the oldest lines are deleted, and roughly how many are
+#: kept. Trimming shifts the whole buffer, so the gap makes it happen once per ~64K appended
+#: rather than on every line.
+TRIM_AT = 0x40000
+KEEP_CHARS = 0x30000
 
 #: `"\r\n"` with its terminator, as the immediate of a `push` - the cave builds the separator
 #: on the stack so that it needs no address, and therefore no relocation entry.
@@ -142,10 +155,30 @@ def build_code(base_va: int) -> bytes:
     a.emit(0x8B, 0xF0)  # mov esi, eax       ; the edit control from here on
     a.emit(0x83, 0xC7, IAT_SEND_MESSAGE - IAT_GET_DLG_ITEM)  # add edi, 0x50
 
+    # EM_REPLACESEL obeys the control's text limit (32,767 by default) and silently drops the
+    # line once it is reached; SetWindowTextA never did. Lift it; TRIM_AT bounds the size instead.
+    _send_message(a, EM_SETLIMITTEXT, _PUSH_ZERO, _PUSH_ZERO)  # 0: the maximum
+    _send_message(a, WM_GETTEXTLENGTH, _PUSH_ZERO, _PUSH_ZERO)
+    a.emit(0x3D, struct.pack("<I", TRIM_AT))  # cmp eax, TRIM_AT
+    a.jcc(JBE, "append")
+
+    # Delete from the start up to the first line that begins at or after len - KEEP_CHARS, so
+    # what remains starts on a whole line.
+    a.emit(0x2D, struct.pack("<I", KEEP_CHARS))  # sub eax, KEEP_CHARS
+    _send_message(a, EM_LINEFROMCHAR, _PUSH_EAX, _PUSH_ZERO)
+    a.emit(0x40)  # inc eax            ; the next line
+    _send_message(a, EM_LINEINDEX, _PUSH_EAX, _PUSH_ZERO)  # its first character
+    _send_message(a, EM_SETSEL, _PUSH_ZERO, _PUSH_EAX)
+    a.emit(_PUSH_ZERO)  # push 0             ; ""
+    a.emit(0x8B, 0xC4)  # mov eax, esp
+    _send_message(a, EM_REPLACESEL, _PUSH_ZERO, _PUSH_EAX)
+    a.emit(0x83, 0xC4, 0x04)  # add esp, 4
+    _send_message(a, WM_GETTEXTLENGTH, _PUSH_ZERO, _PUSH_ZERO)
+
     # Put the caret at the end, then replace the (empty) selection with the new line. This is what
     # the rebuild bought with a whole-buffer SetWindowTextA: the control appends and re-lays out
     # only what was added.
-    _send_message(a, WM_GETTEXTLENGTH, _PUSH_ZERO, _PUSH_ZERO)
+    a.label("append")
     _send_message(a, EM_SETSEL, _PUSH_EAX, _PUSH_EAX)  # eax = the length just returned
     _send_message(a, EM_REPLACESEL, _PUSH_ZERO, _PUSH_EBX)  # wParam 0: no undo record
     a.emit(0x68, struct.pack("<I", CRLF_IMMEDIATE))  # push "\r\n\0"
@@ -163,11 +196,11 @@ def build_code(base_va: int) -> bytes:
 class ScriptDebugWindowPatch(Patch):
     name = "script-debug-window"
     author = "officialNecro"
-    runtime_verified = "yes"
+    runtime_verified = "partly"
     description = (
         "Stop the script debug window rebuilding its whole log on every line, which makes the "
-        "game stutter worse the longer it runs. Applied to DebugWindowLite.dll, not game.dat. No "
-        "INI change"
+        "game stutter worse the longer it runs; once the box is full the oldest lines are "
+        "dropped. Applied to DebugWindowLite.dll, not game.dat. No INI change"
     )
 
     def apply(self, data: bytearray) -> None:

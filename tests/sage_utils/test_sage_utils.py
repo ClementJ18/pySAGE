@@ -43,8 +43,10 @@ from sage_utils.views import (
     effective_health,
     effective_health_against,
     filter_signature,
+    modifier_duration,
     modifier_view,
     mounted_template,
+    mounted_templates,
     object_button_image,
     playable_factions,
     portrait_mapped_images,
@@ -577,6 +579,7 @@ ModifierList Buff_Modifiers
   Modifier = HEALTH 500
 End
 Object SummonedKnight
+  KindOf = SELECTABLE
 End
 ObjectCreationList OCL_Summon
   CreateObject
@@ -642,7 +645,9 @@ def test_special_power_view_resolves_each_module_kind():
     # summoned real object is a leaf (nothing nested under it).
     summon = special_power_view(game, hero, "SpecialPower_Summon")
     assert summon["kind"] == "summon"
-    assert summon["summoned"] == [{"name": "SummonedKnight", "summoned": []}]
+    assert [(n.name, n.count, n.role, n.children) for n in summon["summoned"]] == [
+        ("SummonedKnight", 1, "unit", ())
+    ]
 
     # A power with no matching module degrades to name-only (kind "").
     plain = special_power_view(game, hero, "SpecialPower_Plain")
@@ -654,6 +659,7 @@ EGG_SUMMON_FIXTURE = """
 SpecialPower SpecialPower_EggSummon
 End
 Object RealKnight
+  KindOf = SELECTABLE
 End
 ObjectCreationList OCL_HatchKnight
   CreateObject
@@ -695,9 +701,9 @@ def test_special_power_view_hatches_summon_eggs():
     caster = game.objects["EggCaster"]
     summon = special_power_view(game, caster, "SpecialPower_EggSummon")
     assert summon["kind"] == "summon"
-    assert summon["summoned"] == [
-        {"name": "KnightSummonEgg", "summoned": [{"name": "RealKnight", "summoned": []}]}
-    ]
+    [egg] = summon["summoned"]
+    assert (egg.name, egg.role) == ("KnightSummonEgg", "egg")
+    assert [(n.name, n.role) for n in egg.children] == [("RealKnight", "unit")]
 
 
 NAMES_FIXTURE = """
@@ -1406,3 +1412,182 @@ def test_user_config_dir_moves_legacy_folder(tmp_path, monkeypatch):
 
     assert (path / "sources.json").read_text(encoding="utf-8") == "[]"
     assert not (tmp_path / "sage_ui").exists()
+
+
+TOGGLE_POWERS_FIXTURE = """
+SpecialPower SpecialAbilityProvenValue
+End
+SpecialPower SpecialAbilityMount
+End
+ModifierList ProvenValueModifier
+  Category = SPELL
+  Modifier = ARMOR 25%
+  Duration = 20000
+End
+Object ToggleHero
+  Behavior = SpecialPowerModule ModuleTag_ProvenValueStarter
+    SpecialPowerTemplate = SpecialAbilityProvenValue
+    StartsPaused = Yes
+  End
+  Behavior = HeroModeSpecialAbilityUpdate ModuleTag_ProvenValue
+    SpecialPowerTemplate = SpecialAbilityProvenValue
+    HeroAttributeModifier = ProvenValueModifier
+    HeroEffectDuration = 20000
+    TriggerModelCondition = ModelConditionState:WEAPONSET_TOGGLE_1
+  End
+  Behavior = SpecialPowerModule ModuleTag_MountStarter
+    SpecialPowerTemplate = SpecialAbilityMount
+  End
+  Behavior = ToggleMountedSpecialAbilityUpdate ModuleTag_Mount
+    SpecialPowerTemplate = SpecialAbilityMount
+  End
+End
+"""
+
+
+def test_special_power_view_hero_mode_toggles_modifier_and_hero_mode_flag():
+    game = Game()
+    result = parse(TOGGLE_POWERS_FIXTURE, file="t.ini")
+    assert not result.diagnostics
+    game.load_document(result.document)
+    hero = game.objects["ToggleHero"]
+
+    proven = special_power_view(game, hero, "SpecialAbilityProvenValue")
+    assert proven["kind"] == "modifier"
+    assert proven["modifier"] is game.modifiers["ProvenValueModifier"]
+    assert proven["conditions"] == {"WEAPONSET_HERO_MODE", "WEAPONSET_TOGGLE_1"}
+
+    # A ToggleMountedSpecialAbilityUpdate with no MountedTemplate mounts in place.
+    mount = special_power_view(game, hero, "SpecialAbilityMount")
+    assert mount["kind"] == "condition"
+    assert mount["modifier"] is None
+    assert mount["conditions"] == {"MOUNTED"}
+
+
+FORMS_FIXTURE = """
+SpecialPower SpecialAbilityBecomeWhite
+End
+SpecialPower SpecialAbilityBecomeFallen
+End
+Object WizardWhite
+End
+Object Wizard
+  Behavior = SpecialPowerModule ModuleTag_WhiteStarter
+    SpecialPowerTemplate = SpecialAbilityBecomeWhite
+  End
+  Behavior = ToggleMountedSpecialAbilityUpdate ModuleTag_White
+    SpecialPowerTemplate = SpecialAbilityBecomeWhite
+    MountedTemplate = WizardWhite
+  End
+  Behavior = ToggleMountedSpecialAbilityUpdate ModuleTag_Fallen
+    SpecialPowerTemplate = SpecialAbilityBecomeFallen
+    MountedTemplate = WizardFallen
+  End
+End
+"""
+
+
+def test_toggle_mounted_with_template_transforms_into_each_form():
+    game = Game()
+    result = parse(FORMS_FIXTURE, file="t.ini")
+    game.load_document(result.document)
+    wizard = game.objects["Wizard"]
+
+    # Every MountedTemplate is a form, in module order; an unloaded one still names itself.
+    assert mounted_templates(wizard) == ["WizardWhite", "WizardFallen"]
+    assert mounted_template(wizard) == "WizardWhite"
+
+    # The button's power links to the form its own module swaps in, not the other one.
+    white = special_power_view(game, wizard, "SpecialAbilityBecomeWhite")
+    assert white["kind"] == "transform"
+    assert white["transforms_into"] == ["WizardWhite"]
+    assert white["conditions"] == set()
+    fallen = special_power_view(game, wizard, "SpecialAbilityBecomeFallen")
+    assert fallen["transforms_into"] == ["WizardFallen"]
+
+
+EFFECT_NUGGETS_FIXTURE = """
+Weapon StompWeapon
+  MetaImpactNugget
+    HeroResist = 0.5
+    ShockWaveAmount = 40
+    ShockWaveRadius = 60
+    AffectHordes = Yes
+  End
+  EmotionWeaponNugget
+    EmotionType = UNCONTROLLABLE_FEAR
+    Radius = 150
+    Duration = 5
+  End
+End
+"""
+
+
+def test_weapon_nuggets_describe_meta_impact_and_emotion_effects():
+    game = Game()
+    result = parse(EFFECT_NUGGETS_FIXTURE, file="t.ini")
+    assert not result.diagnostics
+    game.load_document(result.document)
+    meta, emotion = weapon_nuggets(game.weapons["StompWeapon"])
+    assert meta["type"] == "MetaImpactNugget"
+    assert meta["radius"] == 60
+    assert meta["effect"] == "Knockback 40 · heroes resist 50% · affects hordes"
+    assert emotion["type"] == "EmotionWeaponNugget"
+    assert emotion["radius"] == 150
+    assert emotion["effect"] == "UNCONTROLLABLE_FEAR for 5s"
+
+
+AREA_BUFF_FIXTURE = """
+SpecialPower SpecialAbilityCaptain
+End
+ModifierList CaptainSpeed1
+  Category = SPELL
+  Modifier = SPEED 115%
+  Duration = 20000
+End
+ModifierList CaptainSpeed2
+  Category = SPELL
+  Modifier = SPEED 110%
+  Duration = 60000
+End
+Object CaptainHero
+  Behavior = SpecialPowerModule ModuleTag_CaptainStarter
+    SpecialPowerTemplate = SpecialAbilityCaptain
+  End
+  Behavior = ActivateModuleSpecialPower ModuleTag_CaptainMover
+    SpecialPowerTemplate = SpecialAbilityCaptain
+    TriggerSpecialPower = ModuleTag_Buff1 TARGETPOS
+    TriggerSpecialPower = ModuleTag_Buff2 TARGETPOS
+  End
+  Behavior = SpecialPowerModule ModuleTag_Buff1
+    SpecialPowerTemplate = SpecialAbilityActivateeDummy
+    AttributeModifier = CaptainSpeed1
+    AttributeModifierRange = 100
+    AttributeModifierAffects = ANY +INFANTRY ALLIES
+  End
+  Behavior = SpecialPowerModule ModuleTag_Buff2
+    SpecialPowerTemplate = SpecialAbilityActivateeDummy
+    AttributeModifier = CaptainSpeed2
+    AttributeModifierRange = 100
+    AttributeModifierAffects = ANY +INFANTRY ALLIES
+  End
+End
+"""
+
+
+def test_special_power_view_resolves_activate_module_area_buffs():
+    game = Game()
+    result = parse(AREA_BUFF_FIXTURE, file="t.ini")
+    assert not result.diagnostics
+    game.load_document(result.document)
+    view = special_power_view(game, game.objects["CaptainHero"], "SpecialAbilityCaptain")
+    assert view["kind"] == "area_buff"
+    assert [buff["modifier_name"] for buff in view["area_buffs"]] == [
+        "CaptainSpeed1",
+        "CaptainSpeed2",
+    ]
+    first = view["area_buffs"][0]
+    assert first["modifier"] is game.modifiers["CaptainSpeed1"]
+    assert first["range"] == 100
+    assert first["affects"] == "ANY +INFANTRY ALLIES"
+    assert modifier_duration(first["modifier"]) == 20

@@ -19,6 +19,7 @@ from sage_ini.model.game import Game  # noqa: E402
 from sage_ini.parser.blockparser import parse  # noqa: E402
 from sage_ui.browser import Browser  # noqa: E402
 from sage_ui.object_browser import faction_tree  # noqa: E402
+from sage_ui.unit_panel import UnitPanel  # noqa: E402
 from sage_utils.factiongraph import (  # noqa: E402
     FactionGraph,
     Power,
@@ -29,6 +30,7 @@ from sage_utils.factiongraph import (  # noqa: E402
     StructureRole,
 )
 from sage_utils.views import display_name_index  # noqa: E402
+from tests.sage_utils.test_unlocks import _game as _unlock_game  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -393,3 +395,44 @@ class TestTypoSearch:
         browser._on_compare_enter()
 
         assert "MordorFighter" in browser.status.text()
+
+
+class TestUnlockHints:
+    """A newcomer should reach a transformed form without knowing the engine hides its button."""
+
+    def test_a_gated_button_is_marked_and_explains_itself(self, qapp):
+        game = _unlock_game()
+        panel = UnitPanel(game, game.objects["Wizard"])
+        buttons = {b.text(): b for b in panel.findChildren(QPushButton)}
+
+        white = buttons["Become White  🔒"]
+        assert white.toolTip().startswith(
+            'Hidden in game until you cast the spellbook power "White Wizard".'
+        )
+        assert "Command_Stop" in buttons  # an ungated button carries no lock
+        # The forms card names only the form, marked when locked.
+        assert "🔒 White Wizard  →" in buttons
+
+        white.click()  # unfurling the button spells the steps out
+        assert any("nothing to click" in text for text in _labels(panel))
+
+    def test_a_transformed_form_says_how_to_get_it(self, qapp):
+        game = _unlock_game()
+        panel = UnitPanel(game, game.objects["WizardWhite"])
+
+        assert "How to get" in " ".join(_labels(panel))
+        assert "Transform of Grey Wizard  →" in _buttons(panel)
+        assert any(
+            text.startswith('Hidden in game until you cast the spellbook power "White Wizard".')
+            and "nothing to click" in text
+            for text in _labels(panel)
+        )
+
+    def test_a_manual_transform_ends_with_the_button_to_press(self, qapp):
+        game = _unlock_game()
+        panel = UnitPanel(game, game.objects["WizardFallen"])
+
+        assert any(
+            text == 'Greyed out until you research "Dark Arts" at Dark Tower. Then press "Fall".'
+            for text in _labels(panel)
+        )

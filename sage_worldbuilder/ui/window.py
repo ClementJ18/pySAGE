@@ -634,15 +634,35 @@ sound. <b>Edit &gt; Edit Skybox Settings</b> adds, edits or removes the map's sk
 <p>A camera animation's keys stand in the 3D view: each camera key as a camera, each look-at key as
 a marker. Click one to choose it, then drag an arrow to move it along that axis, or turn it about
 that axis with <b>Rotation</b> chosen under Drag handles; the arrows point along the map's axes, or
-along the camera's own with <b>Local</b>. What the camera sees is drawn in the preview pane in the
+along the camera's own with <b>Local</b>. Shift+click more keys to drag them together: they move
+by the same step, or each turns by the same angle (Shift+click a selected key to drop it; the
+timeline shows the same selection). What the camera sees is drawn in the preview pane in the
 corner of the 3D view, so scrubbing and playing an animation never moves the view being worked
 in.</p>
 <p><b>Edit &gt; Camera Options</b> opens the <b>Cameras</b> panel on the map's named cameras: New
 saves the view shown, Update replaces the chosen camera with the view, Go To shows it (in the 3D
 view; the top-down view centres on what it looks at). <b>Edit Camera Animations</b> opens its
 animations: add a free or look-at animation, set its length, move the frame slider to see it, and
-set camera and look-at keys from the view; keys are Smooth or Linear. Play runs it, Show Path draws
-its path on the map.</p>
+set camera and look-at keys from the view; keys are Smooth or Linear. Double-click a key in the
+list to go to its frame and look through it. Show Path draws its path on the map, each key labelled
+with its frame, and <b>Onion skin</b> draws the camera every so many frames, blue where it moves
+slowly and red where it moves fastest. <b>Convert</b> turns a free animation into a look-at one or
+back, keeping its name so scripts still play it.</p>
+<p>The <b>Camera Timeline</b> along the bottom shows the keys at their frames, a diamond for a
+smooth key and a square for a linear one. Click or drag on the ruler, or drag over empty track, to
+scrub: the camera moves along its path (only the camera preview moves, not your view). Click a key
+to select it and see its frame, Ctrl+click or Shift+click to select more, or Shift-drag over empty
+track to select what it spans; double-click a key to go to its frame.
+Drag selected keys to move them in time. With two or more selected, a bar spans them: drag either
+end to stretch or squeeze them in time. <b>Scale Time…</b> scales the selection or the whole
+animation, its length too. Moves that would shift the key at frame 0, put two keys on one frame or
+run past the last frame are refused. Under the strip, <b>Camera</b> and <b>Look at</b> take typed
+X, Y, Z for the selected key's frame (or the playhead's), moving the key there or setting one; a
+free animation shows <b>Aim at</b> instead, where the camera points, and a typed point turns the
+camera to face it. Ctrl+wheel zooms, Delete removes the selected keys, Ctrl+C and Ctrl+V copy keys
+and paste them at the playhead (into this animation or another, of either kind), and the
+right-click menu sets keys and their interpolation, saves a frame as a named camera and keys a frame
+from one. Play, Loop and Real time are here too.</p>
 <h3>Lighting and environment</h3>
 <p><b>Edit &gt; Global Light Options</b> edits the lights of the map's time of day (set in Map
 Settings) for the terrain, objects, infantry or everything: the sun's ambient colour, and the
@@ -1775,6 +1795,26 @@ class MainWindow(QMainWindow):
         self.camera_dock = self._dock("Cameras", "camerasDock", self.camera_panel)
         self.camera_dock.visibilityChanged.connect(self._camera_dock_shown)
         self.tabifyDockWidget(self.map_dock, self.camera_dock)
+        self.camera_panel.tabs.currentChanged.connect(self._camera_tab_changed)
+        self.camera_timeline_dock = self._dock(
+            "Camera Timeline",
+            "cameraTimelineDock",
+            self.camera_panel.timeline,
+            Qt.DockWidgetArea.BottomDockWidgetArea,
+        )
+        # Not in the scroll area other panels get: nothing in the timeline grows, so the dock is
+        # exactly as tall as its contents, neither squeezing them nor leaving room under them.
+        wrapper = self.camera_timeline_dock.widget()
+        if isinstance(wrapper, QScrollArea):
+            wrapper.takeWidget()
+            wrapper.deleteLater()
+        self.camera_timeline_dock.setWidget(self.camera_panel.timeline)
+        self.camera_timeline_dock.visibilityChanged.connect(self._camera_dock_shown)
+        # Under the Validation and Script Debugger panels, not beside them: the timeline wants the
+        # window's whole width.
+        self.splitDockWidget(
+            self.validation_dock, self.camera_timeline_dock, Qt.Orientation.Vertical
+        )
         self.markers_panel = MarkersPanel(self)
         self.markers_panel.mode_chosen.connect(self._marker_mode)
         self.markers_panel.frame_requested.connect(self._frame_marker)
@@ -1785,6 +1825,7 @@ class MainWindow(QMainWindow):
         # come up when their tool is picked or from the Window menu.
         for dock in self._docks_hidden_at_start():
             dock.hide()
+        self.camera_timeline_dock.hide()
         self.palette_dock.raise_()
 
     def _docks_hidden_at_start(self) -> tuple[QDockWidget, ...]:
@@ -1881,6 +1922,7 @@ class MainWindow(QMainWindow):
             view.gesture_finished.connect(self._gesture_finished)
             view.camera_host = self
             view.camera_object_picked.connect(self.camera_panel.select_object)
+            view.camera_object_toggled.connect(self.camera_panel.toggle_object)
             for action in self._map_view_actions:
                 view.addAction(action)
             self.view_stack.addWidget(view)
@@ -2628,7 +2670,18 @@ class MainWindow(QMainWindow):
     def _show_cameras(self, tab: int) -> None:
         self.camera_panel.tabs.setCurrentIndex(tab)
         self._show_dock(self.camera_dock)
+        if tab == 1:
+            self._show_camera_timeline()
         self.camera_panel.refresh_scene()
+
+    def _camera_tab_changed(self, tab: int) -> None:
+        """Turning to Camera Animations brings its timeline up along the bottom."""
+        if tab == 1 and self.camera_dock.isVisibleTo(self):
+            self._show_camera_timeline()
+
+    def _show_camera_timeline(self) -> None:
+        """Show the timeline (its height is its contents', fixed)."""
+        self._show_dock(self.camera_timeline_dock)
 
     def current_view(self) -> CameraView:
         """The camera of the view shown: the 3D view's own, or for the top-down view one looking
@@ -2671,9 +2724,15 @@ class MainWindow(QMainWindow):
     def _camera_scene_changed(self, scene: object) -> None:
         """The Cameras panel's objects for the 3D view: the keys it draws as cameras, the handles
         a drag may take hold of, and the pose its preview looks from. They are drawn only while
-        the panel is open, as WorldBuilder draws them while its dialog is."""
-        shown = self.camera_dock.isVisibleTo(self)
+        the panel or the timeline is open, as WorldBuilder draws them while its dialog is."""
+        # The timeline shows the keys too: with it open they stay on the map even while another
+        # panel is in front of the Cameras panel.
+        shown = self.camera_dock.isVisibleTo(self) or (
+            self.camera_timeline_dock.isVisibleTo(self)
+            and self.camera_panel.tabs.currentIndex() == 1
+        )
         self.map_view.camera_scene = scene if shown else None
+        self.map_view.update()
         if self.map_view_3d is not None:
             self.map_view_3d.update()
 
@@ -4088,6 +4147,7 @@ class MainWindow(QMainWindow):
             self.dressing_dock,
             self.generic_ai_dock,
             self.camera_dock,
+            self.camera_timeline_dock,
             self.markers_dock,
             self.validation_dock,
             self.script_debugger_dock,

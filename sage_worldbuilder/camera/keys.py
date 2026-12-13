@@ -7,12 +7,14 @@ preview of its own, so the view being worked in never moves.
 
 This module is the part of that without a screen: which objects an animation puts in the world
 (`scene`), where an object's handles point (`handle_axes`), what a click lands on (`object_at`,
-`handle_at`), what a drag comes to (`axis_parameter`, `turn_angle`), the wireframe a camera is
-drawn as (`glyph_segments`, `frustum_segments`), and the commands an edit makes.
+`handle_at`), what a drag comes to (`axis_parameter`, `ring_tangent`), the wireframe a camera is
+drawn as (`glyph_segments`, `frustum_segments`), the onion skin of the camera every so many
+frames (`ghosts`), and the commands an edit makes.
 
-Handles are a constant size on screen, so their length in world units comes from the view's scale
-at the object; everything here takes that length, or a `project` that turns a world point into
-pixels, rather than knowing about the camera.
+A move handle is an arrow along its axis; a turn handle is a ring about it, dragged along the
+ring. Handles are a constant size on screen, so their length in world units comes from the view's
+scale at the object; everything here takes that length, or a `project` that turns a world point
+into pixels, rather than knowing about the camera.
 """
 
 from __future__ import annotations
@@ -52,6 +54,7 @@ __all__ = [
     "NAMED_CAMERA",
     "PICKED",
     "PICK_PIXELS",
+    "RING_PIXELS",
     "ROTATE",
     "TRANSLATE",
     "WORLD",
@@ -60,17 +63,21 @@ __all__ = [
     "DRAGGING",
     "Drag",
     "Editor",
+    "Ghost",
     "ViewState",
     "SetCameraValue",
     "axis_parameter",
     "frustum_segments",
+    "ghosts",
     "glyph_segments",
     "handle_at",
     "handle_axes",
     "handle_tips",
     "move_command",
     "object_at",
-    "turn_angle",
+    "ring_at",
+    "ring_points",
+    "ring_tangent",
     "turn_command",
 ]
 
@@ -83,13 +90,19 @@ WORLD, LOCAL = "world", "local"
 # What an object in the world stands for.
 CAMERA_KEY, LOOK_KEY, NAMED_CAMERA = "camera", "look-at", "named"
 
-# Screen pixels: a handle's length, a camera glyph's height, and how close a click must land.
+# Screen pixels: a handle's length, a rotation ring's radius, a camera glyph's height, and how
+# close a click must land.
 HANDLE_PIXELS = 64.0
+RING_PIXELS = 48.0
 GLYPH_PIXELS = 22.0
 PICK_PIXELS = 8.0
 # How square-on an axis must be to the view to be draggable: below this the handle is edge on and
 # a drag along it would run away.
 MIN_AXIS_SPREAD = 1e-3
+# How many points a rotation ring is drawn and picked through, and how few pixels per radian a
+# ring may run on screen where it is grabbed before it counts as edge on.
+RING_SAMPLES = 64
+MIN_TANGENT_PIXELS = 4.0
 AXIS_NAMES = ("X", "Y", "Z")
 LOCAL_NAMES = ("Right", "Up", "Forward")
 
@@ -131,6 +144,9 @@ class CameraScene:
     objects: list[CameraObject] = field(default_factory=list)
     # The chosen object's `key`, or None.
     selected: tuple[str, int] | None = None
+    # Every key selected with it (the timeline's selection), which a drag moves together; the
+    # chosen one carries the handles.
+    group: frozenset[tuple[str, int]] = frozenset()
     system: str = WORLD
     motion: str = TRANSLATE
     # The camera's and the look-at point's paths through the animation, or None when not shown.
@@ -138,9 +154,14 @@ class CameraScene:
     look_at_path: list[Vec3] | None = None
     # The pose the preview looks from; None with the preview off.
     preview: Pose | None = None
+    # The onion skin: the camera every so many frames, empty when not shown.
+    ghosts: list[Ghost] = field(default_factory=list)
 
     def object(self, key: tuple[str, int] | None) -> CameraObject | None:
         return next((obj for obj in self.objects if obj.key == key), None)
+
+    def is_selected(self, obj: CameraObject) -> bool:
+        return obj.key == self.selected or obj.key in self.group
 
     @property
     def chosen(self) -> CameraObject | None:
@@ -202,6 +223,64 @@ def objects(animation: CameraAnimation | None) -> list[CameraObject]:
 def named_object(camera: NamedCamera, index: int) -> CameraObject:
     """A named camera as an object at the point it looks at."""
     return CameraObject(NAMED_CAMERA, index, tuple(float(v) for v in camera.look_at_point))  # type: ignore[arg-type]
+
+
+@dataclass(frozen=True)
+class Ghost:
+    """The camera on one frame of the onion skin: where it stands and looks, and how fast it is
+    going there, in world units a frame and as a share of the animation's fastest (0 to 1), which
+    the views colour it by."""
+
+    frame: int
+    position: Vec3
+    forward: Vec3
+    up: Vec3
+    fov: float
+    speed: float
+    pace: float
+
+
+def _speed(animation: CameraAnimation, frame: float, last: float) -> float:
+    """How far the camera travels in the frame about `frame`."""
+    early, late = (
+        evaluate(animation, max(frame - 0.5, 0.0)),
+        evaluate(animation, min(frame + 0.5, last)),
+    )
+    if early is None or late is None:
+        return 0.0
+    gap = np.asarray(late.position) - np.asarray(early.position)
+    span = min(frame + 0.5, last) - max(frame - 0.5, 0.0)
+    return float(np.linalg.norm(gap)) / span if span > 0 else 0.0
+
+
+def ghosts(animation: CameraAnimation | None, every: int) -> list[Ghost]:
+    """The camera on frame 0 and every `every` frames after, for the onion skin: speed shows as
+    spacing as well as colour, so a camera that rushes or crawls is seen without playing it."""
+    if animation is None or every < 1:
+        return []
+    last = float(max(animation.num_frames - 1, 0))
+    found: list[tuple[int, Pose, float]] = []
+    for frame in range(0, int(last) + 1, every):
+        pose = evaluate(animation, frame)
+        if pose is None:
+            return []
+        found.append((frame, pose, _speed(animation, frame, last)))
+    fastest = max((speed for _frame, _pose, speed in found), default=0.0)
+    listed: list[Ghost] = []
+    for frame, pose, speed in found:
+        forward, up = pose_axes(pose)
+        listed.append(
+            Ghost(
+                frame,
+                tuple(float(v) for v in pose.position),  # type: ignore[arg-type]
+                _unit(forward),
+                _unit(up),
+                float(pose.fov),
+                speed,
+                speed / fastest if fastest > 0 else 0.0,
+            )
+        )
+    return listed
 
 
 def path_points(
@@ -339,19 +418,95 @@ def axis_parameter(
     return (b * e - c * d) / denominator
 
 
-def turn_angle(
-    center: tuple[float, float],
-    start: tuple[float, float],
+def ring_basis(axis: Vec3) -> tuple[np.ndarray, np.ndarray]:
+    """Two unit vectors across `axis`, `u` then `v`, with `u x v` along it, so a ring point at
+    angle t, `cos t * u + sin t * v`, goes round the right-handed way."""
+    w = np.asarray(_unit(axis), dtype=np.float64)
+    helper = np.array([0.0, 0.0, 1.0]) if abs(w[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    u = np.cross(helper, w)
+    u /= float(np.linalg.norm(u))
+    return u, np.cross(w, u)
+
+
+def ring_point(position: Vec3, axis: Vec3, radius: float, angle: float) -> Vec3:
+    """The point at `angle` radians round the ring about `axis` through `position`."""
+    u, v = ring_basis(axis)
+    point = np.asarray(position, dtype=np.float64) + radius * (
+        math.cos(angle) * u + math.sin(angle) * v
+    )
+    return (float(point[0]), float(point[1]), float(point[2]))
+
+
+def ring_points(
+    position: Vec3, axis: Vec3, radius: float, samples: int = RING_SAMPLES
+) -> list[tuple[float, Vec3]]:
+    """A rotation handle: the ring about `axis` through `position`, as `(angle, point)` pairs
+    going once round."""
+    return [
+        (angle, ring_point(position, axis, radius, angle))
+        for angle in (step / samples * math.tau for step in range(samples))
+    ]
+
+
+def ring_at(
+    project: Project,
     screen: tuple[float, float],
-    towards_viewer: bool,
-) -> float:
-    """The angle in radians a drag about a handle turns the object: the angle the cursor swept
-    about the object on screen, the way round the axis points."""
-    before = math.atan2(start[1] - center[1], start[0] - center[0])
-    now = math.atan2(screen[1] - center[1], screen[0] - center[0])
-    swept = (now - before + math.pi) % (2 * math.pi) - math.pi
-    # Widget y runs down, so a sweep that reads clockwise on screen is a turn the other way.
-    return -swept if towards_viewer else swept
+    position: Vec3,
+    axes: Sequence[tuple[str, Vec3]],
+    radius: float,
+    eye: Sequence[float],
+    pixels: float = PICK_PIXELS,
+) -> tuple[int, float] | None:
+    """Which ring a click lands on and how far round it, as `(index, angle)`, or None.
+
+    Rings cross each other twice on screen, once in front of the object and once behind it, so a
+    click near the near half of a ring takes it over one near only the far half of another: the
+    near half is the one drawn on top."""
+    center = np.asarray(position, dtype=np.float64)
+    toward = np.asarray(eye, dtype=np.float64) - center
+    best: tuple[tuple[bool, float], int, float] | None = None
+    for index, (_name, axis) in enumerate(axes):
+        ring = ring_points(position, axis, radius)
+        pixels_at = [project(*point) for _angle, point in ring]
+        for step, (angle, point) in enumerate(ring):
+            start, end = pixels_at[step], pixels_at[(step + 1) % len(ring)]
+            if start is None or end is None:
+                continue
+            away = _distance_to_segment(screen, start, end)
+            if away > pixels:
+                continue
+            behind = float((np.asarray(point) - center) @ toward) < 0
+            rank = (behind, away)
+            if best is None or rank < best[0]:
+                span = (end[0] - start[0]) ** 2 + (end[1] - start[1]) ** 2
+                along = (
+                    (
+                        (screen[0] - start[0]) * (end[0] - start[0])
+                        + (screen[1] - start[1]) * (end[1] - start[1])
+                    )
+                    / span
+                    if span > 0
+                    else 0.0
+                )
+                best = (rank, index, angle + max(0.0, min(1.0, along)) * math.tau / len(ring))
+    return (best[1], best[2]) if best is not None else None
+
+
+def ring_tangent(
+    project: Project, position: Vec3, axis: Vec3, radius: float, angle: float
+) -> tuple[float, float] | None:
+    """Which way, and how many pixels per radian, the ring runs on screen at `angle`: a drag
+    along it turns the object by its length over this one's. None where the ring is edge on at
+    that point, so a drag along it cannot be read."""
+    step = 1e-3
+    before = project(*ring_point(position, axis, radius, angle - step))
+    after = project(*ring_point(position, axis, radius, angle + step))
+    if before is None or after is None:
+        return None
+    tangent = ((after[0] - before[0]) / (2 * step), (after[1] - before[1]) / (2 * step))
+    if math.hypot(*tangent) < MIN_TANGENT_PIXELS:
+        return None
+    return tangent
 
 
 def glyph_segments(obj: CameraObject, size: float) -> list[tuple[Vec3, Vec3]]:
@@ -468,6 +623,50 @@ class SetCameraValue(Command):
         return True
 
 
+class CameraValues(Command):
+    """Several SetCameraValue edits as one: a drag that moves or turns a group of keys. Merges
+    with the next step of the same drag, as each of its edits would."""
+
+    def __init__(self, edits: Sequence[SetCameraValue], label: str) -> None:
+        self.edits = list(edits)
+        self.label = label
+        self.closed = False
+
+    def do(self, document: MapDocument) -> None:
+        for edit in self.edits:
+            edit.do(document)
+
+    def undo(self, document: MapDocument) -> None:
+        for edit in reversed(self.edits):
+            edit.undo(document)
+
+    def changes(self) -> tuple[Change, ...]:
+        return (CAMERAS,)
+
+    def merge(self, following: Command) -> bool:
+        if (
+            self.closed
+            or not isinstance(following, CameraValues)
+            or len(following.edits) != len(self.edits)
+            or any(
+                mine.target is not theirs.target or mine.name != theirs.name
+                for mine, theirs in zip(self.edits, following.edits, strict=True)
+            )
+        ):
+            return False
+        for mine, theirs in zip(self.edits, following.edits, strict=True):
+            mine.value = theirs.value
+        return True
+
+
+def _together(commands: Sequence[Command | None], label: str) -> Command | None:
+    """One edit for a drag step: the held object's alone, or the group's as CameraValues."""
+    edits = [command for command in commands if isinstance(command, SetCameraValue)]
+    if not edits:
+        return None
+    return edits[0] if len(edits) == 1 else CameraValues(edits, label)
+
+
 def _target(
     animation: CameraAnimation | None, cameras: Sequence[NamedCamera], obj: CameraObject
 ) -> Any | None:
@@ -540,6 +739,10 @@ class ViewState:
         """A handle's length in world units, so it stays `HANDLE_PIXELS` long on screen."""
         return HANDLE_PIXELS / max(self.camera.pixels_per_unit_at(position), 1e-6)
 
+    def ring_radius(self, position: Vec3) -> float:
+        """A rotation ring's radius in world units, so it stays `RING_PIXELS` across on screen."""
+        return RING_PIXELS / max(self.camera.pixels_per_unit_at(position), 1e-6)
+
 
 class Editor:
     """Picking and dragging the camera objects, without a widget: the 3D view hands it presses,
@@ -552,11 +755,13 @@ class Editor:
     def __init__(self, execute: Callable[[Command], None]) -> None:
         self.execute = execute
         self.drag: Drag | None = None
-        # The object a press chose, for the view to tell the panel about.
+        # The object a press chose, for the view to tell the panel about, and whether the press
+        # (a Shift+click) adds it to the selection or takes it out instead of choosing it alone.
         self.picked: tuple[str, int] | None = None
+        self.toggled = False
         # The handle the cursor is over, as `(kind, index, axis)`.
         self.hover: tuple[str, int, int] | None = None
-        self._command: SetCameraValue | None = None
+        self._command: SetCameraValue | CameraValues | None = None
 
     def held(self, scene: CameraScene) -> CameraObject | None:
         """The object with the handles on it: the one chosen, or the one being dragged while a
@@ -567,24 +772,46 @@ class Editor:
 
     def handle_at(self, view: ViewState, screen: tuple[float, float]) -> tuple[int, Vec3] | None:
         """Which of the chosen object's handles a pixel is over, as `(index, axis)`."""
+        found = self._handle_at(view, screen)
+        return (found[0], found[1]) if found is not None else None
+
+    def _handle_at(
+        self, view: ViewState, screen: tuple[float, float]
+    ) -> tuple[int, Vec3, float] | None:
+        """The handle a pixel is over as `(index, axis, angle)`, the angle being how far round a
+        ring the pixel is (0 for an arrow)."""
         obj = self.held(view.scene)
         if obj is None:
             return None
         axes = handle_axes(obj, view.scene.system, view.scene.motion)
+        if view.scene.motion == ROTATE:
+            ring = ring_at(
+                view.project,
+                screen,
+                obj.position,
+                axes,
+                view.ring_radius(obj.position),
+                view.camera.eye,
+            )
+            return (ring[0], axes[ring[0]][1], ring[1]) if ring is not None else None
         index = handle_at(
             view.project, screen, obj.position, axes, view.handle_length(obj.position)
         )
-        return (index, axes[index][1]) if index is not None else None
+        return (index, axes[index][1], 0.0) if index is not None else None
 
-    def press(self, view: ViewState, screen: tuple[float, float]) -> str | None:
+    def press(
+        self, view: ViewState, screen: tuple[float, float], shift: bool = False
+    ) -> str | None:
         """A left press over the camera objects: DRAGGING with a handle taken hold of, PICKED with
-        another object chosen (in `picked`), or None to leave the press to the tool."""
+        another object chosen (in `picked`; `toggled` for a Shift+click, which adds it to the
+        selection or takes it out), or None to leave the press to the tool."""
         self.picked = None
-        found = self.handle_at(view, screen)
+        self.toggled = False
+        found = self._handle_at(view, screen)
         obj = self.held(view.scene)
         if found is not None and obj is not None:
-            index, axis = found
-            self.drag = self._start(view, obj, axis, screen)
+            index, axis, angle = found
+            self.drag = self._start(view, obj, axis, screen, angle)
             self._command = None
             self.hover = (obj.kind, obj.index, index)
             return DRAGGING
@@ -592,23 +819,41 @@ class Editor:
         if picked is None:
             return None
         self.picked = picked.key
+        self.toggled = shift and picked.kind != NAMED_CAMERA
         return PICKED
 
     def _start(
-        self, view: ViewState, obj: CameraObject, axis: Vec3, screen: tuple[float, float]
+        self,
+        view: ViewState,
+        obj: CameraObject,
+        axis: Vec3,
+        screen: tuple[float, float],
+        angle: float = 0.0,
     ) -> Drag:
         motion = view.scene.motion
         drag = Drag(obj, axis, motion, start_position=obj.position)
+        drag.others = [
+            other
+            for other in view.scene.objects
+            if other.key in view.scene.group and other.key != obj.key
+        ]
         if motion == TRANSLATE:
             origin, direction = view.camera.ray(*screen)
             along = axis_parameter(obj.position, axis, origin, direction)
             drag.start_parameter = along if along is not None else 0.0
             return drag
-        center = view.project(*obj.position)
-        drag.center_screen = center if center is not None else screen
         drag.start_screen = screen
-        away = np.asarray(obj.position, dtype=np.float64) - np.asarray(view.camera.eye)
-        drag.towards_viewer = float(np.asarray(axis, dtype=np.float64) @ away) < 0
+        tangent = ring_tangent(
+            view.project, obj.position, axis, view.ring_radius(obj.position), angle
+        )
+        if tangent is None:
+            # Grabbed where the ring runs straight at the viewer: read the drag across the line
+            # from the object to the cursor instead, a ring's radius to the radian.
+            center = view.project(*obj.position) or screen
+            out = (screen[0] - center[0], screen[1] - center[1])
+            length = math.hypot(*out) or 1.0
+            tangent = (-out[1] / length * RING_PIXELS, out[0] / length * RING_PIXELS)
+        drag.tangent_screen = tangent
         return drag
 
     def move(self, view: ViewState, screen: tuple[float, float]) -> bool:
@@ -620,18 +865,37 @@ class Editor:
         if drag.motion == TRANSLATE:
             origin, direction = view.camera.ray(*screen)
             position = drag.moved_to(origin, direction)
-            command = (
-                move_command(animation, cameras, drag.obj, position)
-                if position is not None
-                else None
-            )
+            if position is None:
+                command = None
+            else:
+                step = np.asarray(position) - np.asarray(drag.start_position)
+                command = _together(
+                    [move_command(animation, cameras, drag.obj, position)]
+                    + [
+                        move_command(
+                            animation,
+                            cameras,
+                            other,
+                            tuple(float(v) for v in np.asarray(other.position) + step),  # type: ignore[arg-type]
+                        )
+                        for other in drag.others
+                    ],
+                    "Move Camera Keys",
+                )
         else:
             angle = drag.turned_by(screen)
-            command = turn_command(animation, cameras, drag.obj, drag.axis, angle - drag.angle)
+            turn = angle - drag.angle
+            command = _together(
+                [
+                    turn_command(animation, cameras, obj, drag.axis, turn)
+                    for obj in (drag.obj, *drag.others)
+                ],
+                "Turn Camera Keys",
+            )
             drag.angle = angle
         if command is not None:
             self.execute(command)
-            if self._command is None and isinstance(command, SetCameraValue):
+            if self._command is None and isinstance(command, SetCameraValue | CameraValues):
                 self._command = command
         return True
 
@@ -669,13 +933,16 @@ class Drag:
     axis: Vec3
     motion: str
     # Where the object stood, and the parameter along the axis the press came to (a move), or
-    # the pixel the press landed on and the object's pixel (a turn).
+    # the pixel the press landed on and which way the ring ran on screen there, in pixels per
+    # radian (a turn).
     start_position: Vec3 = (0.0, 0.0, 0.0)
     start_parameter: float = 0.0
     start_screen: tuple[float, float] = (0.0, 0.0)
-    center_screen: tuple[float, float] = (0.0, 0.0)
-    towards_viewer: bool = True
+    tangent_screen: tuple[float, float] = (RING_PIXELS, 0.0)
     angle: float = 0.0
+    # The rest of the selection, as it stood at the press: moved by the same step, or turned by
+    # the same angle each about itself.
+    others: list[CameraObject] = field(default_factory=list)
 
     def moved_to(self, origin: Sequence[float], direction: Sequence[float]) -> Vec3 | None:
         """Where the object goes for a mouse ray, or None where the axis cannot be read."""
@@ -690,5 +957,8 @@ class Drag:
         )
 
     def turned_by(self, screen: tuple[float, float]) -> float:
-        """How far the object has turned since the press, in radians."""
-        return turn_angle(self.center_screen, self.start_screen, screen, self.towards_viewer)
+        """How far the object has turned since the press, in radians: how far the cursor has
+        come along the ring where it was grabbed."""
+        tx, ty = self.tangent_screen
+        dx, dy = screen[0] - self.start_screen[0], screen[1] - self.start_screen[1]
+        return (dx * tx + dy * ty) / (tx * tx + ty * ty)

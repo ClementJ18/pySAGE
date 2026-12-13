@@ -42,6 +42,7 @@ __all__ = [
     "COMMAND_BUTTON_GET_THING_TEMPLATE",
     "COMMAND_BUTTON_GET_THING_TEMPLATE_ENTRY",
     "COMMAND_BUTTON_OBJECT",
+    "COMMAND_BUTTON_UPGRADE",
     "COMMAND_BUTTON_REVIVE_INDEX",
     "COMMAND_BUTTON_SIZE",
     "COMMAND_BUTTON_SPECIAL_POWER",
@@ -822,6 +823,8 @@ COMMAND_BUTTON_COMMAND = 0x14
 #: `COMMAND_BUTTON_GET_THING_TEMPLATE`, never directly: the handle is followed to the template's
 #: last override, and re-resolved by name when the template table was reloaded.
 COMMAND_BUTTON_OBJECT = 0x20
+#: `Upgrade`, the button's `UpgradeTemplate` pointer (parse fn `0x0073AF89`).
+COMMAND_BUTTON_UPGRADE = 0x24
 #: `CommandButton::getThingTemplate()` - `__thiscall`, no arguments, plain `ret`; the resolved
 #: `Object`, or null when the button names none. Keeps `esi`; clobbers `eax`, `ecx`, `edx`.
 COMMAND_BUTTON_GET_THING_TEMPLATE = 0x0075D1DC

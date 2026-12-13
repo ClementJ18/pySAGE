@@ -11,7 +11,7 @@ ported from finalBIGv2's W3D tab - its interaction design, not its renderer, whi
 them, and it is only ever imported lazily by its consumers (`sage_w3d.__main__`'s `view`
 command, `examples/sage_w3d/view_model.py`).
 
-Pose playback (`set_pose`, `_skinned_arrays`, `PlaybackController`) re-skins a `Scene`'s meshes
+Pose playback (`set_pose`, `raster.skin_arrays`, `PlaybackController`) re-skins a `Scene`'s meshes
 on the CPU against a `sage_w3d.render.pose.Pose` every frame, rather than uploading new geometry
 or skinning on the GPU - simple, and fast enough for the polycounts real W3D models carry."""
 
@@ -88,6 +88,7 @@ from PyQt6.QtWidgets import QWidget
 from sage_utils.styles import palette
 from sage_utils.widgets import saved_dark_theme, theme_notifier
 from sage_w3d.render.pose import Pose, PoseEvaluator
+from sage_w3d.render.raster import skin_arrays
 from sage_w3d.render.scene import RenderMesh, Scene
 from sage_w3d.render.textures import decode_texture
 
@@ -251,56 +252,6 @@ def _build_buffers(mesh: RenderMesh) -> _MeshBuffers:
     )
 
 
-def _skinned_arrays(
-    local_positions: np.ndarray,
-    local_normals: np.ndarray,
-    bone_indices: np.ndarray,
-    bone_weights: np.ndarray,
-    matrices: np.ndarray,
-    local_positions_2: np.ndarray | None = None,
-    local_normals_2: np.ndarray | None = None,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Linear blend skinning for every vertex at once: `p = w0*(B[i0] @ v) + w1*(B[i1] @ v2)`.
-    Each slot transforms its own copy of the vertex - `local_positions` (`VERTICES`, first-bone
-    space) by slot 0's bone, `local_positions_2` (`VERTICES_2`, extra-bone space) by slot 1's -
-    because a two-bone W3D vertex is stored once per bone; left out, the second copy is the
-    first. Positions take the full `4x4` (rotation and translation), normals its rotation block
-    only, then are renormalized. A row with `w0 + w1 == 0` (`MeshSkin`'s "no valid influence"
-    convention) stays at its local position - the same fallback `scene._skin_vertex` bakes into
-    the rest pose. Position/normal arrays are `(N, 3)`, `bone_indices`/`bone_weights` are
-    `(N, 2)` - `MeshSkin`'s flat per-vertex arrays reshaped for numpy; `matrices` is `(P, 4, 4)`,
-    one row-major matrix per hierarchy pivot (`Pose.world_matrices` as an array). No GL calls,
-    so this is headless-testable without a display or GPU."""
-    if local_positions_2 is None:
-        local_positions_2 = local_positions
-    if local_normals_2 is None:
-        local_normals_2 = local_normals
-    bone0 = matrices[bone_indices[:, 0]]  # (N, 4, 4)
-    bone1 = matrices[bone_indices[:, 1]]
-    weight0, weight1 = bone_weights[:, 0:1], bone_weights[:, 1:2]
-
-    positions = (
-        np.einsum("nij,nj->ni", bone0[:, :3, :3], local_positions) + bone0[:, :3, 3]
-    ) * weight0 + (
-        np.einsum("nij,nj->ni", bone1[:, :3, :3], local_positions_2) + bone1[:, :3, 3]
-    ) * weight1
-    normals = (
-        np.einsum("nij,nj->ni", bone0[:, :3, :3], local_normals) * weight0
-        + np.einsum("nij,nj->ni", bone1[:, :3, :3], local_normals_2) * weight1
-    )
-
-    no_influence = (bone_weights[:, 0] + bone_weights[:, 1]) <= 0.0
-    if np.any(no_influence):
-        positions[no_influence] = local_positions[no_influence]
-        normals[no_influence] = local_normals[no_influence]
-
-    lengths = np.linalg.norm(normals, axis=1, keepdims=True)
-    safe_lengths = np.where(lengths == 0.0, 1.0, lengths)  # a zero-length normal divides by 1
-    normals = normals / safe_lengths
-
-    return positions.astype(np.float32), normals.astype(np.float32)
-
-
 class W3DViewport(QOpenGLWidget):
     """Renders a `Scene`: opaque meshes first, then translucent ones (blending on, depth-write
     off) ordered by `sort_level`. Public, typed API; no Qt widgets beyond the GL widget itself -
@@ -350,7 +301,7 @@ class W3DViewport(QOpenGLWidget):
     def set_pose(self, pose: Pose | None) -> None:
         """`None` restores every mesh's baked rest-pose arrays and `pose_visible = True`
         everywhere; otherwise re-skins every mesh carrying skin arrays against
-        `pose.world_matrices` (`_skinned_arrays`) and sets each rigid mesh's `pose_visible` from
+        `pose.world_matrices` (`raster.skin_arrays`) and sets each rigid mesh's `pose_visible` from
         `pose.pivot_visible[rigid_bone]` - a skin mesh's `pose_visible` is left at `True`
         always, since bit-channel visibility is a rigid-mesh-only effect (see
         `scene.RenderMesh`'s docstring). Either way, triggers a repaint."""
@@ -370,7 +321,7 @@ class W3DViewport(QOpenGLWidget):
                 and mesh.skin_bone_indices is not None
                 and mesh.skin_bone_weights is not None
             ):
-                mesh.positions, mesh.normals = _skinned_arrays(
+                mesh.positions, mesh.normals = skin_arrays(
                     mesh.skin_local_positions,
                     mesh.skin_local_normals,
                     mesh.skin_bone_indices,

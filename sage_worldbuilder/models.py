@@ -52,7 +52,9 @@ __all__ = [
     "model_conditions",
     "model_key",
     "is_tree",
+    "object_draws",
     "object_models",
+    "shown_state",
 ]
 
 _MODEL_FOLDER = "art\\w3d"
@@ -260,6 +262,17 @@ def _draws(template: object) -> list[object]:
         ]
         draws = kept + added + list(getattr(owner, "Draw", None) or [])
     return draws
+
+
+def object_draws(template: object) -> list[object]:
+    """The template's `Draw` modules as the engine assembles them, a `ChildObject`'s module
+    edits applied (`_draws`)."""
+    return _draws(template)
+
+
+def shown_state(draw: object, conditions: frozenset[str] = frozenset()) -> object | None:
+    """The condition state `draw` shows under `conditions` (`_shown_state`)."""
+    return _shown_state(draw, conditions)
 
 
 def is_tree(template: object) -> bool:

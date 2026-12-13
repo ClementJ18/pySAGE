@@ -1,9 +1,15 @@
 """Weapon, armor and damage views: per-nugget breakdowns (warheads descended into),
 attack cadence, per-shot damage / DPS, and effective health against each damage type."""
 
-from sage_ini.model.nuggets import DamageNugget, DOTNugget, MetaImpactNugget, ProjectileNugget
+from sage_ini.model.nuggets import (
+    DamageNugget,
+    DOTNugget,
+    EmotionWeaponNugget,
+    MetaImpactNugget,
+    ProjectileNugget,
+)
 from sage_utils.views.archetypes import nugget_targets
-from sage_utils.views.base import safe, upgrade_names
+from sage_utils.views.base import fmt_stat, percent, safe, upgrade_names
 
 
 def _nugget_active(nug, active_upgrades) -> bool:
@@ -26,11 +32,58 @@ def _resolve_warhead(nug):
     return game.weapons.get(str(name).split()[0])
 
 
+def _meta_impact_effect(nug) -> str:
+    """A MetaImpactNugget as one line: knockback (or pull, when inverted) strength, how
+    much heroes resist it, whether it also flings hordes (`AffectHordes`, engine default
+    No) and what it kills outright."""
+    verb = "Pull" if safe(lambda: nug.InvertShockWave) else "Knockback"
+    parts = [f"{verb} {fmt_stat(safe(lambda: nug.ShockWaveAmount))}"]
+    hero_resist = safe(lambda: nug.HeroResist)
+    if hero_resist:
+        parts.append(f"heroes resist {percent(hero_resist)}")
+    if safe(lambda: nug.AffectHordes):
+        parts.append("affects hordes")
+    kill_filter = nug._fields.get("KillObjectFilter")
+    if kill_filter is not None:
+        raw = kill_filter if isinstance(kill_filter, list) else [kill_filter]
+        parts.append("kills " + " ".join(str(token) for token in raw))
+    return " · ".join(parts)
+
+
+def _emotion_effect(nug) -> str:
+    """An EmotionWeaponNugget as one line: the emotion forced on targets and for how long
+    (its `Duration` is whole seconds, an engine UnsignedInt - not milliseconds)."""
+    emotion = safe(lambda: nug.EmotionType)
+    name = getattr(emotion, "name", None) or str(nug._fields.get("EmotionType") or "-")
+    duration_s = safe(lambda: nug.Duration)
+    if duration_s:
+        return f"{name} for {duration_s:g}s"
+    return name
+
+
+def _nugget_effect(nug) -> str | None:
+    """A non-damage nugget's effect as display text, or None for a damage nugget."""
+    if isinstance(nug, MetaImpactNugget):
+        return _meta_impact_effect(nug)
+    if isinstance(nug, EmotionWeaponNugget):
+        return _emotion_effect(nug)
+    return None
+
+
+def _nugget_radius(nug):
+    """A nugget's area: `ShockWaveRadius` for a MetaImpactNugget, else its `Radius`."""
+    if isinstance(nug, MetaImpactNugget):
+        return safe(lambda: nug.ShockWaveRadius)
+    return safe(lambda: nug.Radius)
+
+
 def weapon_nuggets(weapon, active_upgrades=frozenset(), _seen=None) -> list[dict]:
     """Per-nugget damage view, filtered to active nuggets. A ProjectileNugget
     contributes its warhead weapon's nuggets (the real damage) instead of itself,
     recursing with a guard against cycles. `target` and `modifiers` are the nugget's
-    `SpecialObjectFilter` and `DamageScalar`s read as archetypes (see `nugget_targets`)."""
+    `SpecialObjectFilter` and `DamageScalar`s read as archetypes (see `nugget_targets`).
+    `effect` describes a MetaImpactNugget (knockback) or EmotionWeaponNugget (forced
+    emotion), None for the rest."""
     seen = set() if _seen is None else _seen
     nuggets = []
     for nug in safe(lambda w=weapon: w.Nuggets, []) or []:
@@ -53,16 +106,17 @@ def weapon_nuggets(weapon, active_upgrades=frozenset(), _seen=None) -> list[dict
                 "type": type(nug).__name__,
                 "damage_type": getattr(damage_type, "name", None),
                 "damage": safe(lambda n=nug: n.Damage),
-                "radius": safe(lambda n=nug: n.Radius),
+                "radius": _nugget_radius(nug),
                 "target": target,
                 "modifiers": modifiers,
+                "effect": _nugget_effect(nug),
             }
         )
     return nuggets
 
 
 def weapon_damage_breakdown(weapon, state, _seen=None) -> dict:
-    """Per-nugget detail for a weapon summary (sage_wiki.weapons). Returns
+    """Per-nugget detail for a weapon summary (pySAGE-edain's sage_wiki.weapons). Returns
     `{"damage_nuggets": [...], "dots": [...], "knockback": {...} | None}`: each active
     DamageNugget's modified `damage` (under `state`), `radius`, `damage_type` and its `scalars`
     as `(multiplier, object_filter)` pairs; each DOTNugget's modified `damage`, `interval` and

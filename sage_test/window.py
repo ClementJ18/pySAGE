@@ -23,6 +23,7 @@ __all__ = [
     "alt_tab_out",
     "bring_to_front",
     "capture_client",
+    "centre_window",
     "game_window",
     "windows_of",
 ]
@@ -46,6 +47,19 @@ class _Rect(ctypes.Structure):
 
 class _Point(ctypes.Structure):
     _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+class _MonitorInfo(ctypes.Structure):
+    _fields_ = [
+        ("size", ctypes.c_uint32),
+        ("monitor", _Rect),
+        ("work", _Rect),
+        ("flags", ctypes.c_uint32),
+    ]
+
+
+_MONITOR_DEFAULTTONEAREST = 2
+_SWP_NOSIZE, _SWP_NOZORDER, _SWP_NOACTIVATE = 0x0001, 0x0004, 0x0010
 
 
 def _user32() -> ctypes.CDLL:
@@ -97,6 +111,29 @@ def game_window(pid: int) -> int | None:
         if class_name.count("-") == 4 and width > 200 and height > 200:
             return hwnd
     return None
+
+
+def centre_window(hwnd: int) -> None:
+    """Move the window to the middle of the work area of the monitor it is on, without giving it
+    the focus or changing its size."""
+    user32 = _user32()
+    user32.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    user32.MonitorFromWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    user32.MonitorFromWindow.restype = ctypes.c_void_p
+    user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    user32.SetWindowPos.argtypes = (
+        [ctypes.c_void_p, ctypes.c_void_p] + [ctypes.c_int] * 4 + [ctypes.c_uint32]
+    )
+    window, info = _Rect(), _MonitorInfo(size=ctypes.sizeof(_MonitorInfo))
+    user32.GetWindowRect(hwnd, ctypes.byref(window))
+    monitor = user32.MonitorFromWindow(hwnd, _MONITOR_DEFAULTTONEAREST)
+    if not monitor or not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+        return
+    width, height = window.right - window.left, window.bottom - window.top
+    work = info.work
+    x = work.left + max(0, (work.right - work.left - width) // 2)
+    y = work.top + max(0, (work.bottom - work.top - height) // 2)
+    user32.SetWindowPos(hwnd, None, x, y, 0, 0, _SWP_NOSIZE | _SWP_NOZORDER | _SWP_NOACTIVATE)
 
 
 def _tap(user32: ctypes.CDLL, key: int) -> None:

@@ -52,7 +52,10 @@ from sage_patch.patches.experimental.foggy_weather import (
 from sage_patch.patches.experimental.hero_mana import HeroManaPatch
 from sage_patch.patches.experimental.horde_orphan_target import HordeOrphanTargetPatch
 from sage_patch.patches.experimental.living_world_override import LivingWorldOverridePatch
-from sage_patch.patches.experimental.map_transition import MapTransitionPatch
+from sage_patch.patches.experimental.map_transition import (
+    MapTransitionPatch,
+    MapTransitionWorldbuilderPatch,
+)
 from sage_patch.patches.experimental.second_resource import SecondResourcePatch
 from sage_patch.patches.experimental.smart_rally import SmartRallyPatch
 from sage_patch.patches.experimental.special_power_music import SpecialPowerMusicPatch
@@ -191,6 +194,7 @@ __all__ = [
     "LifetimeFieldsPatch",
     "LiveBridgePatch",
     "MapTransitionPatch",
+    "MapTransitionWorldbuilderPatch",
     "LivingWorldOverridePatch",
     "MaintenanceCostPatch",
     "MapListSymbolsPatch",

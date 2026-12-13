@@ -452,16 +452,12 @@ def write_map(map: Map, compress: bool) -> bytes:
     uncompressed_data = map.write(context)
 
     if compress:
-        compressed_data = refpack.compress(uncompressed_data)
-        if map.ea_compression_header:
-            header_stream = BinaryStream(io.BytesIO())
-            header_stream.write_fourcc("EAR\0")
-            header_stream.write_uint32(len(uncompressed_data))
-            data = header_stream.getvalue() + compressed_data
-        else:
-            data = compressed_data
-
-        return data
+        # The engine only decompresses a stream behind its `EAR\0` + uncompressed-size header; a
+        # bare RefPack stream reads as a map without a `CkMp` table and throws in the map cache.
+        header_stream = BinaryStream(io.BytesIO())
+        header_stream.write_fourcc("EAR\0")
+        header_stream.write_uint32(len(uncompressed_data))
+        return header_stream.getvalue() + refpack.compress(uncompressed_data)
 
     return uncompressed_data
 

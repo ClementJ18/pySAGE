@@ -4,7 +4,7 @@ A point-and-click PyQt6 window over `sage_lint lint`, for teammates who would ra
 a command line. Pick a mod folder, set a couple of options, press **Check**, and browse the
 errors and warnings in a searchable, sortable table.
 
-Built in the same style as `sage_ui` and `sage_wiki`, on the shared `sage_utils` building
+Built in the same style as `sage_ui`, on the shared `sage_utils` building
 blocks (cards, the background `Worker`, `run_app`, bundled-resource lookup, and the shared
 dark/light **theme**). The lint itself runs the CLI in-process on a worker thread (see
 [runner.py](runner.py)), so it reads the same `.sagelint` config, baseline, severity rules and

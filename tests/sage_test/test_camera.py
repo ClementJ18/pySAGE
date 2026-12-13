@@ -8,8 +8,13 @@ import time
 
 import pytest
 
-from sage_patch.addresses.ui import THE_TACTICAL_VIEW, VIEW_POSITION_OFFSET
-from sage_test.camera import CameraFollow, tactical_view_mover
+from sage_patch.addresses.ui import (
+    THE_TACTICAL_VIEW,
+    VIEW_POSITION_OFFSET,
+    VIEW_UPDATE_REBUILD_FLAG,
+    VIEW_UPDATE_REBUILD_FLAG_BYTES,
+)
+from sage_test.camera import CameraFollow, rebuild_camera_every_frame, tactical_view_mover
 
 
 class Recorder:
@@ -106,3 +111,46 @@ def test_the_mover_writes_the_look_at_point_into_the_view():
 
 def test_the_mover_refuses_before_there_is_a_view():
     assert not tactical_view_mover(FakeProcess(0))((1.0, 2.0, 3.0))
+
+
+class FakeCode:
+    def __init__(self, held: bytes | None) -> None:
+        self.held = held
+        self.suspended = 0
+        self.written_while_running = False
+
+    def read(self, address: int, size: int) -> bytes | None:
+        assert address == VIEW_UPDATE_REBUILD_FLAG
+        return self.held
+
+    def write_code(self, address: int, data: bytes) -> bool:
+        assert address == VIEW_UPDATE_REBUILD_FLAG
+        self.written_while_running |= not self.suspended
+        self.held = data
+        return True
+
+    def suspend(self) -> None:
+        self.suspended += 1
+
+    def resume(self) -> None:
+        self.suspended -= 1
+
+
+def test_the_rebuild_replaces_the_load_with_a_constant_of_the_same_length():
+    process = FakeCode(VIEW_UPDATE_REBUILD_FLAG_BYTES)
+    assert rebuild_camera_every_frame(process)
+    assert process.held == bytes.fromhex("b00190909090")
+    assert process.suspended == 0 and not process.written_while_running
+
+
+def test_the_rebuild_is_idempotent():
+    process = FakeCode(VIEW_UPDATE_REBUILD_FLAG_BYTES)
+    assert rebuild_camera_every_frame(process) and rebuild_camera_every_frame(process)
+    assert process.held == bytes.fromhex("b00190909090")
+
+
+@pytest.mark.parametrize("held", [None, bytes(6), bytes.fromhex("e90000000090")])
+def test_the_rebuild_leaves_other_code_alone(held):
+    process = FakeCode(held)
+    assert not rebuild_camera_every_frame(process)
+    assert process.held == held and process.suspended == 0

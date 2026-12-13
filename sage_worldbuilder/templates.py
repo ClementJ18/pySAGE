@@ -4,18 +4,24 @@
 Each template gives the id and internal name a map stores, the menu path, the sentence
 fragments shown around the parameters, and each parameter's type. The table is kept as
 WorldBuilder builds it: a slot its own source declared but never filled is `None`.
+
+A patched `game.dat` can add templates, or replace a stock one at the same id
+(`sage_patch.patches.utils.script_actions`). `use_patches` lays the templates a set of patches
+reports over the stock ones, so the catalogue describes the game the map is written for; every
+lookup here reads the combined table.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cache
 from importlib.resources import files
 
 from sage_map.assets.player_scripts import ScriptArgumentType
+from sage_patch.patcher import Patch
 
 __all__ = [
     "LIVING_WORLD_ONLY",
@@ -28,6 +34,8 @@ __all__ = [
     "script_templates",
     "template",
     "template_named",
+    "use_patches",
+    "use_templates",
 ]
 
 # A template's `flags` say which maps offer it: bit 0 ordinary maps, bit 1 Living World script
@@ -104,20 +112,47 @@ def named_values(parameter_type: int) -> tuple[str, ...] | None:
     return tuple(names) if names is not None else None
 
 
+def _template(row: Mapping[str, object]) -> ScriptTemplate:
+    parameters = row["parameters"]
+    ui_strings = row["ui_strings"]
+    assert isinstance(parameters, Sequence) and isinstance(ui_strings, Sequence)
+    return ScriptTemplate(
+        kind=TemplateKind(str(row["kind"])),
+        id=int(row["id"]),  # type: ignore[call-overload]
+        internal_name=str(row["internal_name"]),
+        ui_name=str(row["ui_name"]),
+        flags=int(row["flags"]),  # type: ignore[call-overload]
+        ui_strings=tuple(ui_strings),
+        parameters=tuple(_parameter_type(value) for value in parameters),
+    )
+
+
+# The templates the active patches add or replace, laid over the stock catalogue.
+_patched: tuple[ScriptTemplate, ...] = ()
+
+
 @cache
 def script_templates() -> tuple[ScriptTemplate, ...]:
-    return tuple(
-        ScriptTemplate(
-            kind=TemplateKind(row["kind"]),
-            id=row["id"],
-            internal_name=row["internal_name"],
-            ui_name=row["ui_name"],
-            flags=row["flags"],
-            ui_strings=tuple(row["ui_strings"]),
-            parameters=tuple(_parameter_type(value) for value in row["parameters"]),
-        )
-        for row in _catalogue()["templates"]
-    )
+    """Every template: the stock catalogue with the active patches' templates over it, an added
+    one in its id's place and a replacing one in the place of the stock template it replaces."""
+    table = {(entry.kind, entry.id): entry for entry in map(_template, _catalogue()["templates"])}
+    table.update({(entry.kind, entry.id): entry for entry in _patched})
+    kinds = list(TemplateKind)
+    return tuple(sorted(table.values(), key=lambda entry: (kinds.index(entry.kind), entry.id)))
+
+
+def use_templates(rows: Iterable[Mapping[str, object]]) -> None:
+    """Lay `rows` - in the shape of `script_templates.json` - over the stock catalogue, replacing
+    whatever an earlier call laid. An empty `rows` restores the stock catalogue."""
+    global _patched
+    _patched = tuple(map(_template, rows))
+    for cached in (script_templates, _by_id, _by_name):
+        cached.cache_clear()
+
+
+def use_patches(patches: Iterable[Patch]) -> None:
+    """Lay the templates `patches` add over the stock catalogue (`Patch.script_templates`)."""
+    use_templates(row for patch in patches for row in patch.script_templates())
 
 
 def offered_templates(kind: TemplateKind, living_world: bool = False) -> tuple[ScriptTemplate, ...]:

@@ -5,7 +5,8 @@ rather than abort the view.
 Split by subject - `weapons` (damage/DPS/armor), `powers` (special powers, summon
 chains, modifiers), `text` (localization/display names), `buttons` (command buttons,
 sets and their images), `factions` (playable factions, hero recruitment, the builder
-index), `objects` (economy and detail summaries) - over the shared primitives in
+index), `objects` (economy and detail summaries), `unlocks` (what gates a button and which
+objects turn into a form) - over the shared primitives in
 `base`. Everything public is re-exported here; import from `sage_utils.views`.
 """
 
@@ -43,12 +44,27 @@ from sage_utils.views.objects import (
     build_cost_view,
     object_detail,
     resource_production_view,
+    worldbuilder_path,
 )
 from sage_utils.views.powers import (
+    modifier_duration,
     modifier_view,
     mounted_template,
+    mounted_templates,
     special_power_cooldown,
     special_power_view,
+)
+from sage_utils.views.summons import (
+    ROLE_CHOICE,
+    ROLE_EFFECT,
+    ROLE_EGG,
+    ROLE_HORDE,
+    ROLE_MISSING,
+    ROLE_UNIT,
+    SummonedUnit,
+    SummonNode,
+    summon_tree,
+    summoned_units,
 )
 from sage_utils.views.text import (
     clean_text,
@@ -58,6 +74,21 @@ from sage_utils.views.text import (
     localize,
     upgrade_label,
     upgrade_toggle_labels,
+)
+from sage_utils.views.unlocks import (
+    ButtonUnlock,
+    TransformSource,
+    UpgradeSource,
+    auto_press_upgrades,
+    button_unlock,
+    describe_source,
+    describe_unlock,
+    effective_modules,
+    form_buttons,
+    power_grants,
+    transform_sources,
+    upgrade_sources,
+    upgrade_transforms,
 )
 from sage_utils.views.weapons import (
     armorset_view,
@@ -76,38 +107,58 @@ from sage_utils.views.weapons import (
 )
 
 __all__ = [
+    "ROLE_CHOICE",
+    "ROLE_EFFECT",
+    "ROLE_EGG",
+    "ROLE_HORDE",
+    "ROLE_MISSING",
+    "ROLE_UNIT",
+    "ButtonUnlock",
     "FilterSignature",
+    "SummonNode",
+    "SummonedUnit",
+    "TransformSource",
+    "UpgradeSource",
     "all_modules",
     "armorset_view",
+    "auto_press_upgrades",
     "build_cost_view",
     "builder_index",
     "builders_of",
     "building_faction",
+    "button_unlock",
     "clean_text",
     "clip_reload_time",
     "command_button_images",
     "command_button_view",
     "command_buttons_view",
     "command_set_buttons",
+    "describe_source",
+    "describe_unlock",
     "description",
     "display_name",
     "display_name_index",
     "effective_health",
     "effective_health_against",
+    "effective_modules",
     "faction_for_side",
     "filter_signature",
     "find_behavior",
     "flatten_button_images",
     "fmt_stat",
+    "form_buttons",
     "localize",
+    "modifier_duration",
     "modifier_view",
     "mounted_template",
+    "mounted_templates",
     "object_button_image",
     "object_detail",
     "percent",
     "playable_faction_objects",
     "playable_factions",
     "portrait_mapped_images",
+    "power_grants",
     "recruited_hero_names",
     "resource_production_view",
     "revive_order",
@@ -116,9 +167,14 @@ __all__ = [
     "special_power_cooldown",
     "special_power_view",
     "starting_units",
+    "summon_tree",
+    "summoned_units",
+    "transform_sources",
     "upgrade_label",
     "upgrade_names",
+    "upgrade_sources",
     "upgrade_toggle_labels",
+    "upgrade_transforms",
     "weapon_attack_interval",
     "weapon_damage_breakdown",
     "weapon_damage_per_shot",
@@ -128,4 +184,5 @@ __all__ = [
     "weapon_set_view",
     "weapon_top_nugget",
     "weapon_upgrade_triggers",
+    "worldbuilder_path",
 ]

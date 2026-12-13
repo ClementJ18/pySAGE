@@ -7,6 +7,9 @@ import pytest
 
 from sage_map import parse_map_from_path
 from sage_map.assets.player_scripts import Script, ScriptArgumentType, ScriptDerived
+from sage_patch.patches.experimental.castle_prefab import CastlePrefabPatch
+from sage_patch.patches.experimental.map_transition import MapTransitionPatch
+from sage_patch.registry import PATCHES
 from sage_worldbuilder.templates import (
     LIVING_WORLD_ONLY,
     TemplateKind,
@@ -15,6 +18,8 @@ from sage_worldbuilder.templates import (
     script_templates,
     template,
     template_named,
+    use_patches,
+    use_templates,
 )
 from tests.binaries import WORLDBUILDER
 
@@ -146,3 +151,39 @@ def test_catalogue_matches_the_exe():
         encoding="utf-8"
     )
     assert tool.render_templates(tool.extract_templates(exe)) == shipped
+
+
+@pytest.fixture
+def stock_catalogue():
+    yield
+    use_templates(())
+
+
+def test_patched_templates_lay_over_the_stock_catalogue(stock_catalogue):
+    stock = script_templates()
+    replaced = template(TemplateKind.ACTION, 540)
+    assert replaced is not None
+    use_patches([MapTransitionPatch(), CastlePrefabPatch()])
+
+    entry = template(TemplateKind.ACTION, 540)
+    assert entry is not None and entry.internal_name == "TRANSITION_TO_MAP"
+    assert entry.parameters == (T.PLAYER_NAME, T.TEXT)
+    assert template_named(TemplateKind.ACTION, "TRANSITION_TO_MAP") is entry
+    assert template_named(TemplateKind.ACTION, replaced.internal_name) is None
+    assert template_named(TemplateKind.ACTION, "NAMED_BASE_UNPACK_PREFAB") is not None
+    assert entry in offered_templates(TemplateKind.ACTION, living_world=False)
+    templates = script_templates()
+    assert len(templates) == len(stock) + 2  # 227 and 343 are added, 540 replaced
+    assert list(templates) == sorted(
+        templates, key=lambda e: (e.kind is not TemplateKind.ACTION, e.id)
+    )
+
+    use_patches([])
+    assert script_templates() == stock
+    assert template(TemplateKind.ACTION, 540) == replaced
+
+
+def test_a_patch_without_script_actions_leaves_the_catalogue_alone(stock_catalogue):
+    stock = script_templates()
+    use_patches([PATCHES["hero-mana"]()])
+    assert script_templates() == stock

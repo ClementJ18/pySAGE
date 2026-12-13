@@ -214,6 +214,56 @@ def test_turning_a_free_key_rolls_a_look_at_one_and_moves_a_named_camera():
     assert camera_keys(look)[0].roll == pytest.approx(0.5)
 
 
+def test_a_turn_handle_is_a_ring_dragged_along_itself():
+    document, animation = document_with(FREE)
+    scene = scene_for(animation, selected=(CAMERA_KEY, 0), motion=ROTATE)
+    view = viewing(scene)
+    editor = Editor(document.execute)
+    key = camera_keys(animation)[0]
+    radius = view.ring_radius(key.position)
+    z = camera_edit.handle_axes(scene.chosen, WORLD, ROTATE)[2][1]
+    # Halfway between where the other rings cross it.
+    grab = camera_edit.ring_point(key.position, z, radius, math.pi / 4)
+    screen = view.project(*grab)
+    assert (
+        camera_edit.ring_at(
+            view.project,
+            screen,
+            key.position,
+            camera_edit.handle_axes(scene.chosen, WORLD, ROTATE),
+            radius,
+            view.camera.eye,
+        )[0]
+        == 2
+    )
+    # Well outside the rings is on none of them.
+    assert editor.handle_at(view, (screen[0] + 200, screen[1])) is None
+    before = rotation_angles(key.rotation)
+    assert editor.press(view, screen) == DRAGGING
+    # Following the ring a quarter-turn round, right-handed about z, turns the key a quarter.
+    tangent = camera_edit.ring_tangent(view.project, key.position, z, radius, math.pi / 4)
+    step = math.radians(20)
+    editor.move(view, (screen[0] + tangent[0] * step, screen[1] + tangent[1] * step))
+    editor.release()
+    after = rotation_angles(key.rotation)
+    assert math.degrees(after[0] - before[0]) == pytest.approx(-20.0, abs=1e-3)
+    assert document.stack.undo_label == "Turn Camera Key"
+
+
+def test_a_click_takes_the_near_half_of_a_ring():
+    position, radius, eye = (0.0, 0.0, 0.0), 10.0, (0.0, -100.0, 0.0)
+
+    def project(x, y, z):  # Looking north, flat: x across, z up the screen.
+        return (x, -z)
+
+    # The ring about z is seen edge on, a line whose near and far halves lie over each other.
+    axes = [("Z", (0.0, 0.0, 1.0))]
+    index, angle = camera_edit.ring_at(project, (5.0, 0.0), position, axes, radius, eye)
+    point = camera_edit.ring_point(position, axes[index][1], radius, angle)
+    assert point[1] < 0
+    assert point[0] == pytest.approx(5.0, abs=0.5)
+
+
 def test_a_named_camera_is_dragged_by_the_point_it_looks_at():
     map = Map()
     map.named_cameras = NamedCameras.__new__(NamedCameras)

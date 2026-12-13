@@ -181,11 +181,12 @@ def retarget(item: ScriptDerived, entry: ScriptTemplate) -> ScriptDerived:
 
 
 def item_template(item: ScriptDerived, kind: TemplateKind) -> ScriptTemplate | None:
-    """The template a stored item uses: by its id, or by its name when the id is unknown."""
-    found = template(kind, item.content_type)
-    if found is None and item.internal_name is not None and item.internal_name[2]:
-        found = template_named(kind, item.internal_name[2])
-    return found
+    """The template a stored item uses: by its name, as the game resolves it, so an item whose
+    name no template carries has none (the game loads it as a no-op) whatever its id. An item
+    stored without a name is resolved by its id."""
+    if item.internal_name is not None and item.internal_name[2]:
+        return template_named(kind, item.internal_name[2])
+    return template(kind, item.content_type)
 
 
 def argument_text(argument: ScriptArgument) -> str:

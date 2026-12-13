@@ -34,7 +34,11 @@ from sage_ini.engine import STOCK
 from sage_patch.addresses import (
     KINDOF_MACHINE_BYTE,
     KINDOF_MACHINE_MASK,
+    LOCOMOTOR_APPLY_TRANSFORM,
+    LOCOMOTOR_APPLY_TRANSFORM_BYTES,
     OBJECT_SET_LAYER,
+    VALID_MOVEMENT_WALL_LAYER_TEST,
+    VALID_MOVEMENT_WALL_LAYER_TEST_BYTES,
     WALL_LAYER_FIRST,
     WALL_LAYER_LAST,
 )
@@ -44,6 +48,7 @@ from sage_patch.patches.units.wall_layer_promotion import (
     SECTION_NAME,
     WallLayerPromotionPatch,
     build_code,
+    movement_check_va,
 )
 from sage_patch.utils import find_section, va_to_offset
 
@@ -99,7 +104,7 @@ def test_every_site_calls_set_layer_before_patching() -> None:
 
 def test_both_exits_balance_the_stack() -> None:
     """One exit tail-jumps to `setLayer` (its `ret 4` pops the argument); the other does it here."""
-    instructions = _disassemble(build_code(CAVE_VA))
+    instructions = _disassemble(build_code(CAVE_VA)[: movement_check_va(CAVE_VA) - CAVE_VA])
 
     jumps = [i for i in instructions if i.mnemonic == "jmp"]
     assert len(jumps) == 1, "the allow path should be a single tail jump"
@@ -230,7 +235,8 @@ def test_a_half_installed_patch_does_not_verify() -> None:
 
 
 def test_only_the_hooked_calls_are_rewritten() -> None:
-    """The patch's whole footprint in existing code is one displacement per site.
+    """The patch's whole footprint in existing code is one displacement per `setLayer` site, and
+    the eight bytes of the `validMovementPosition` hook and the eleven of the locomotor hook.
 
     Everything else it changes is the PE header block and the appended cave, so the comparison
     runs over the original file past its headers.
@@ -246,6 +252,12 @@ def test_only_the_hooked_calls_are_rewritten() -> None:
         # The 0xE8 stays put - only the displacement moves. A subset rather than an equality: a
         # displacement byte that happens to match the stock one does not show up as changed.
         allowed |= set(range(off + 1, off + len(stock)))
+    off = va_to_offset(image, VALID_MOVEMENT_WALL_LAYER_TEST)
+    assert off is not None
+    allowed |= set(range(off, off + len(VALID_MOVEMENT_WALL_LAYER_TEST_BYTES)))
+    off = va_to_offset(image, LOCOMOTOR_APPLY_TRANSFORM)
+    assert off is not None
+    allowed |= set(range(off, off + len(LOCOMOTOR_APPLY_TRANSFORM_BYTES)))
     assert changed <= allowed
 
 

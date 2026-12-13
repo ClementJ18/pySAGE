@@ -421,6 +421,10 @@ class Browser(QMainWindow):
             f"Loaded {len(names)} objects from {self.sources_panel.count()} source(s)."
         )
         self._build_faction_info()
+        # Build the faction graphs now, while the window is idle after the load: the build
+        # holds the GIL for seconds, which stutters the UI if it starts on the first expand.
+        if self.faction_info is not None:
+            self.ensure_faction_graphs(self._apply_faction_tallies, self._tallies_failed)
         if self.object_browser is not None:  # keep the floating tree in step with the load
             self.object_browser.rebuild()
         self._set_message("Start typing to find an object.")

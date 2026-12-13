@@ -39,8 +39,9 @@ a larger or smaller prefab does not change any cost or requirement: those still 
 normal `CastleToUnpackForFaction` entry of the controlling player's faction. This is not an
 independent castle-variant definition with its own gameplay rules.
 
-The game initializer registers both names and their parameter descriptors, so Lua's template
-lookup and action construction receive three parameters. The engine's normal later template
+Both names and their parameter descriptors are registered through the script action framework
+([`script-action-framework.md`](script-action-framework.md)), so Lua's template lookup and action
+construction receive three parameters. The engine's normal later template
 key pass handles map-name keys. The optional editor patch registers the same descriptors in
 the editor's table. `sage_worldbuilder/script_templates.json` remains the **stock extraction**;
 pySAGE's separate script-editor catalogue does not automatically show these patched templates.
@@ -156,8 +157,8 @@ successor to a monolithic `addresses.py`), exported through its normal domain mo
 | `0x0079AAA7` | CastleBehavior destructor, reached by scalar deleting destructor `0x0079B865` |
 | `0x0075A3D8` | resolve Object* from a unit Parameter*; ret 4 |
 | `0x007CF857` | 600-word script-action jump table |
-| `0x007D5270`, `0x007E478F` | game action-template initializer and final string-assignment call |
-| `0x00FE0AF0`, `0x00FF336E` | independent editor initializer and final setter call |
+| `0x007D5270`, `0x007E478F` | game action-template initializer and final string-assignment call, owned by the framework's `.sahost` |
+| `0x00FE0AF0`, `0x00FF336E` | independent editor initializer and final setter call, owned by `.sahostw` |
 
 Inspection on 2026-10-05 used the 11,346,944-byte game image and the 34,267,136-byte
 editor image. The game initializer's stock byte range `0x007D5270..0x007E4798` hashes to
@@ -170,8 +171,8 @@ The patch owns `.cstpre` and the editor patch `.cstprwb`, dynamically allocated 
 It does not overlap `castle-unpack-clearance`, `castle-unpack-buttons` or `map-transition`;
 both composition orders are tested. The latter two remain separate optional patches, not
 dependencies or changes installed by this feature. Other patches intercepting these entries,
-the destructor, common epilogue, initializer's final setter or IDs 227/343 conflict and fail
-the byte guards. Verifiers check the installed cave, hooks and unchanged stock anchors.
+the destructor, common epilogue or IDs 227/343 conflict and fail the byte guards. The
+initializers' final setters belong to the framework's host, which every action patch shares. Verifiers check the installed cave, hooks and unchanged stock anchors.
 
 ## Acceptance still needed
 

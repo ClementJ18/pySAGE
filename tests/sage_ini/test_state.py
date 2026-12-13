@@ -930,3 +930,129 @@ def test_horde_carries_the_build_stats_a_member_lacks():
     assert horde.BuildCost == 200
     assert horde.BuildTime == 10  # 10.0 -> Int
     assert horde.CommandPoints == 15
+
+
+TOGGLED_HERO_FIXTURE = """
+Armor RangerArmor
+  Armor = DEFAULT 70%
+End
+Armor KnightArmor
+  Armor = DEFAULT 45%
+End
+ModifierList ProvenValue
+  Category = SPELL
+  Modifier = ARMOR 25%
+  Duration = 20000
+End
+CommandSet RangerCommandSet
+End
+CommandSet SwordCommandSet
+End
+Object ToggledHero
+  CommandSet = RangerCommandSet
+  WeaponSet
+    Conditions = None
+    Weapon = PRIMARY HeroBow
+  End
+  WeaponSet
+    Conditions = WEAPONSET_TOGGLE_1
+    Weapon = SECONDARY HeroSword
+  End
+  WeaponSet
+    Conditions = MOUNTED
+    Weapon = PRIMARY HeroLance
+  End
+  WeaponSet
+    Conditions = MOUNTED WEAPONSET_HERO_MODE
+    Weapon = PRIMARY HeroLanceHeroMode
+  End
+  ArmorSet
+    Conditions = None
+    Armor = RangerArmor
+  End
+  ArmorSet
+    Conditions = MOUNTED
+    Armor = KnightArmor
+  End
+  LocomotorSet
+    Locomotor = FootLoco
+    Condition = SET_NORMAL
+    Speed = 30
+  End
+  LocomotorSet
+    Locomotor = HorseLoco
+    Condition = SET_MOUNTED
+    Speed = 70
+  End
+  Behavior = MonitorConditionUpdate ModuleTag_MountedSet
+    ModelConditionFlags = MOUNTED
+    ModelConditionCommandSet = SwordCommandSet
+  End
+  Behavior = MonitorConditionUpdate ModuleTag_SwordSet
+    WeaponSetFlags = WEAPONSET_TOGGLE_1
+    WeaponToggleCommandSet = SwordCommandSet
+  End
+End
+Weapon HeroBow
+End
+Weapon HeroSword
+End
+Weapon HeroLance
+End
+Weapon HeroLanceHeroMode
+End
+"""
+
+
+def _toggled_hero_state(conditions=()) -> UnitState:
+    state = UnitState(load(TOGGLED_HERO_FIXTURE).objects["ToggledHero"])
+    state.conditions = set(conditions)
+    return state
+
+
+def _primary_weapon_name(state: UnitState) -> str:
+    return state.weapon_set.Weapon[0][1].name
+
+
+def test_no_conditions_keeps_the_default_sets():
+    state = _toggled_hero_state()
+    assert _primary_weapon_name(state) == "HeroBow"
+    assert state.armor.name == "RangerArmor"
+    assert state.locomotor_condition == "SET_NORMAL"
+    assert state.command_set.name == "RangerCommandSet"
+
+
+def test_weapon_toggle_condition_swaps_weapons_and_command_set():
+    state = _toggled_hero_state({"WEAPONSET_TOGGLE_1"})
+    assert _primary_weapon_name(state) == "HeroSword"
+    assert state.armor.name == "RangerArmor"
+    assert state.command_set.name == "SwordCommandSet"
+
+
+def test_mounted_condition_swaps_armor_weapons_locomotor_and_command_set():
+    state = _toggled_hero_state({"MOUNTED"})
+    assert _primary_weapon_name(state) == "HeroLance"
+    assert state.armor.name == "KnightArmor"
+    assert state.locomotor_condition == "SET_MOUNTED"
+    assert state.speed == 70
+    assert state.command_set.name == "SwordCommandSet"
+
+
+def test_hero_mode_condition_picks_the_most_specific_mounted_set():
+    state = _toggled_hero_state({"MOUNTED", "WEAPONSET_HERO_MODE"})
+    assert _primary_weapon_name(state) == "HeroLanceHeroMode"
+
+
+WALKER_FIXTURE = """
+Object Walker
+  LocomotorSet
+    Locomotor = FootLoco
+    Condition = SET_NORMAL
+  End
+End
+"""
+
+
+def test_mounted_without_a_mounted_locomotor_set_stays_normal():
+    game = load(WALKER_FIXTURE)
+    assert active_locomotor_condition(game.objects["Walker"], set(), {"MOUNTED"}) == "SET_NORMAL"

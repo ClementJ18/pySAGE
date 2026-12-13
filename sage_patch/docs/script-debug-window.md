@@ -188,12 +188,29 @@ The cave is reached by redirecting the five bytes at `0x100034C5` — the `call 
 
 ```
 hEdit = GetDlgItem(this->m_hWnd, 1004)
+        SendMessageA(hEdit, EM_SETLIMITTEXT, 0, 0)
 len   = SendMessageA(hEdit, WM_GETTEXTLENGTH, 0, 0)
+if len > TRIM_AT:                                                      ; 0x40000
+    line = SendMessageA(hEdit, EM_LINEFROMCHAR, len - KEEP_CHARS, 0)   ; 0x30000
+    cut  = SendMessageA(hEdit, EM_LINEINDEX, line + 1, 0)
+           SendMessageA(hEdit, EM_SETSEL,     0, cut)
+           SendMessageA(hEdit, EM_REPLACESEL, FALSE, "")
+    len  = SendMessageA(hEdit, WM_GETTEXTLENGTH, 0, 0)
         SendMessageA(hEdit, EM_SETSEL,     len, len)
         SendMessageA(hEdit, EM_REPLACESEL, FALSE, msg)
         SendMessageA(hEdit, EM_REPLACESEL, FALSE, "\r\n")
         SendMessageA(hEdit, EM_SCROLLCARET, 0, 0)
 ```
+
+**The text limit.** `EM_REPLACESEL` respects the edit control's text limit (32,767 characters
+until `EM_SETLIMITTEXT` says otherwise) and silently drops the insertion once it is reached.
+`SetWindowTextA` ignores that limit, which is why the stock rebuild never hit it. So the cave lifts
+the limit (`0` = the maximum) and bounds the box itself: past `TRIM_AT` characters it deletes from
+the top up to the first line starting at or after `len - KEEP_CHARS`, so the box keeps the newest
+~192K characters, starting on a whole line. The gap between the two numbers makes the
+buffer-shifting delete run about once per 64K appended, not on every line. If `EM_LINEINDEX`
+returns -1 (a single line longer than `KEEP_CHARS`), the selection is everything and the box is
+emptied, which is still bounded.
 
 `m_hWnd` is at `CWnd+0x1C`, which the stock code states at `0x100106FF` (`push [ecx+0x1c]` into
 `::GetDlgItem`) and again at `0x10002734`. The two imports are addressed through their IAT slots,
@@ -202,7 +219,8 @@ reaches both.
 
 **The `push_back` is left standing.** The vector still records every line, so the Clear button
 still works: it empties the vector and calls `updateDisplay`, which now writes an empty buffer over
-the control. The consequence is that the log's *memory* still grows without bound. That is a
+the control. The consequence is that the vector's *memory* still grows without bound, even
+though the box does not. That is a
 separate defect from the one being fixed and it is not fixed here.
 
 **Reloc-free by construction.** The DLL has a `.reloc` section, so it can be rebased, and a cave
@@ -217,14 +235,17 @@ next:
 ```
 
 which yields `actualBase + 0x192F0` whatever the load address turns out to be. The only other
-non-relative reference is the `"\r\n"` argument, and that is built on the stack by `push 0xa0d`
-rather than pointed at in `.rdata`.
+non-relative references are the `"\r\n"` and `""` arguments, and those are built on the stack
+(`push 0xa0d`, `push 0`) rather than pointed at in `.rdata`.
 
 **Composition** is not really in question — nothing else in this package touches this binary — but
 the cave is allocated with `allocate_section` and located by name in `verify`, like every other,
 so a second DLL patch would compose with it.
 
 ## 8. What is unknown
+
+- **The trim** has not been watched in a running game; the append has. The 32K limit on
+  `EM_REPLACESEL` is documented Win32 behaviour and matches where the box stopped.
 
 - **`WM_GETTEXTLENGTH` on a multiline edit** is assumed cheap relative to a full `SetWindowTextA`.
   That is near-certainly true and is not measured. If it turns out to walk the buffer, caching the

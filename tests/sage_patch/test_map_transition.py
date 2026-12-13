@@ -51,12 +51,15 @@ from sage_patch.patches.experimental.map_transition import (
     SCRIPT_NAME_MAX,
     SECTION_NAME,
     SLOT_SIZE,
+    SPEC,
     TABLE_SLOT_STOCK,
     TABLE_SLOT_VA,
     MapTransitionPatch,
     _emit,
+    _emit_into,
     entry_points,
 )
+from sage_patch.patches.utils.script_actions import build_action_section
 from sage_patch.utils import find_section, va_to_offset
 
 from .synthetic import map_transition_image
@@ -83,7 +86,7 @@ def _label(data: bytes, name: str) -> int:
     """The address a named routine landed at, for asserting one call site names another."""
     located = find_section(data, SECTION_NAME)
     assert located is not None
-    a = _emit(located[0])
+    a = build_action_section(located[0], (SPEC,), _emit_into)
     a.finish()
     return a.label_va(name)
 
@@ -146,7 +149,7 @@ class TestTheSitesItClaims:
 
     def test_applying_twice_raises_rather_than_double_patching(self):
         data, _, _, _ = _applied()
-        with pytest.raises(ValueError, match="expected"):
+        with pytest.raises(ValueError, match="already carries"):
             MapTransitionPatch().apply(data)
 
 
@@ -199,7 +202,13 @@ class TestTheHookRoutine:
 
     def test_it_preserves_every_register_across_the_work(self):
         data, _, _, hook_va = _applied()
-        text = [f"{i.mnemonic} {i.op_str}".strip() for i in _disassemble(data, hook_va, 80)]
+        # Only the patch's own code: the framework's template registrar follows it in the cave.
+        end = _label(data, "sa_register")
+        text = [
+            f"{i.mnemonic} {i.op_str}".strip()
+            for i in _disassemble(data, hook_va, 80)
+            if i.address < end
+        ]
         assert text.count("pushal") == 1
         assert text.count("popal") == 1
         assert text.index("pushal") < text.index("popal")
@@ -673,6 +682,4 @@ class TestRoundTrip:
         assert MapTransitionPatch.detect(map_transition_image()) is None
 
     def test_verify_reports_an_unhooked_image(self):
-        assert MapTransitionPatch().verify(map_transition_image()) == [
-            f"{SECTION_NAME} section is absent"
-        ]
+        assert MapTransitionPatch().verify(map_transition_image()) == [f"no {SECTION_NAME} section"]

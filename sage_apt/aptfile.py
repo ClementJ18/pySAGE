@@ -29,6 +29,11 @@ class AptError(Exception):
         super().__init__(f"{self.path.name}: {reason}")
 
 
+class CharacterOrderError(ValueError):
+    """An XML character whose `id` is not its position. The compiler numbers characters by
+    position, so placements of that id would reach a different character."""
+
+
 # Character types
 SHAPE = 1
 EDITTEXT = 2
@@ -636,6 +641,8 @@ def xml_to_apt(filename: str | Path) -> tuple[Path, Path]:
         apt_bytes, const_bytes = xml_bytes_to_apt(xml_path.read_bytes())
     except ET.ParseError as exc:
         raise AptError(xml_path, f"malformed XML: {exc}") from exc
+    except CharacterOrderError as exc:
+        raise AptError(xml_path, str(exc)) from exc
 
     apt_path = xml_path.with_suffix(".apt")
     const_path = xml_path.with_suffix(".const")
@@ -646,7 +653,7 @@ def xml_to_apt(filename: str | Path) -> tuple[Path, Path]:
 
 def xml_bytes_to_apt(xml: bytes) -> tuple[bytes, bytes]:
     """The `(apt, const)` bytes compiled from XML. Raises `xml.etree.ElementTree.ParseError`
-    on malformed XML."""
+    on malformed XML, and `CharacterOrderError` when a character's `id` is not its position."""
     root = ET.fromstring(xml)
     data: dict[str, Any] = {"aptdataoffset": 0, "itemcount": 0, "items": []}
     m = _build_movie(root, data)
@@ -685,6 +692,7 @@ def _build_movie(root, data):
 
     for child in root:
         tag = child.tag
+        _check_character_id(child, len(m["characters"]))
         if tag == "movieclip":
             _parse_movieclip_elem(child, m, data)
         elif tag == "shape":
@@ -727,6 +735,26 @@ def _build_movie(root, data):
                 m["charactercount"] += 1
                 m["characters"].append(None)
     return m
+
+
+_CHARACTER_TAGS = frozenset(
+    {"shape", "edittext", "font", "button", "sprite", "image", "morph", "text", "empty"}
+)
+
+
+def _check_character_id(element, slot: int) -> None:
+    """A character's slot is its position among the characters, whatever its `id` says, so an
+    `id` that disagrees would silently renumber it and every character after it."""
+    if element.tag not in _CHARACTER_TAGS or element.get("id") is None:
+        return
+    ident = int(element.get("id"))
+    if element.tag == "empty" and ident == 0:
+        return  # the movie's own slot, which takes none
+    if ident != slot:
+        raise CharacterOrderError(
+            f'<{element.tag} id="{ident}"> is character {slot} by its position: characters '
+            "must be listed in id order, with no gaps"
+        )
 
 
 def _parse_movieclip_elem(mc_elem, m, data):

@@ -43,7 +43,8 @@ class Patch:
     Subclasses set `name`, `description` and `author` and implement `apply`. Register the patch in
     `sage_patch.registry` to reach it from the CLI. Optional overrides: `add_cli_arguments` /
     `from_cli_args` for parameters, `verify` to make the result checkable, `detect` to recognise it
-    (with its parameters) in someone else's binary, and `ini_surface` to declare the INI it adds.
+    (with its parameters) in someone else's binary, `ini_surface` to declare the INI it adds, and
+    `script_templates` to declare the script actions it adds.
 
     Patches compose in any order and subset as long as each new one keeps three rules:
 
@@ -138,6 +139,15 @@ class Patch:
         `sage_lint` about the patched engine. Describes this instance, so parameters are reflected.
         """
         return STOCK
+
+    def script_templates(self) -> tuple[dict[str, object], ...]:
+        """The script action and condition templates this patch adds or replaces, each a row in
+        the shape of `sage_worldbuilder/script_templates.json` (`kind`, `id`, `internal_name`,
+        `ui_name`, `flags`, `ui_strings`, `parameters`). Default: none.
+
+        Read by an editor that loads a `.sagepatch`, so it offers what the patched game runs. A row
+        whose `kind` and `id` match a stock template replaces it."""
+        return ()
 
     @classmethod
     def add_cli_arguments(cls, parser: argparse.ArgumentParser) -> None:

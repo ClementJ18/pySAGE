@@ -135,16 +135,16 @@ feasible, since `worldbuilder-mod` already establishes patching `Worldbuilder.ex
 the surface and forces every mapper onto a patched editor. **Recommend shipping the repoint first
 and treating the rename as a separate, optional patch.**
 
-**Where a mapper finds it.** The template table carries the editor-facing text beside the internal
-name, and for `540` it is `Player_/Assimilates player with an army by name.` - so the browser folder
-is **`Player_`** and the entry is **"Assimilates player with an army by name."**. Placed, the line
-reads:
+**Where a mapper finds it.** The stock template for `540` is `Player_/Assimilates player with an
+army by name.`, reading `Set <player> to be assimilated by army <name>.` (fragments at `0x00C4BCA8`,
+`0x00C3C350` and `0x00C387CC`). The patch now replaces that record through the script action
+framework ([`script-action-framework.md`](script-action-framework.md)): the action is
+`TRANSITION_TO_MAP`, in **`Map_`** as **"Load another map, carrying the local player's army."**,
+and with `map-transition-wb` applied to the editor the line reads:
 
 ```
-Set <player> to be assimilated by army <name>.
+Carry <player>'s army to the map named <name>.
 ```
-
-built from the record's three fragments at `0x00C4BCA8`, `0x00C3C350` and `0x00C387CC`.
 
 **Its two parameter types make the design work rather than merely allow it.** The record types them
 `0x0B` `PLAYER_NAME` and `0x0A` `TEXT` (`sage_map`'s `ScriptArgumentType`). `TEXT` is a **literal**,
@@ -595,8 +595,11 @@ the hook saves it and the destination is started in it, so a skirmish stays a sk
 
 **It takes `GameLogic::update`'s first five bytes, which `live-bridge` also takes**, so the two do
 not compose; the framework raises for whichever is applied second rather than corrupting the site.
-The mapper-facing name stays `PLAYER_ASSIMILATE_WITH_ARMY_BY_NAME` in WorldBuilder until the optional
-rename patch of §3 is built.
+The rename §3 recommended deferring is done: the action is `TRANSITION_TO_MAP` in both binaries,
+through the script action framework, with `map-transition-wb` as the editor half. Its parameter
+types are the stock record's, but a map placed against the stock name before the rename does
+**not** keep working: the loader resolves actions by name and turns an unknown one into `NO_OP`
+(`0x007B69E2`-`0x007B6A08`), so such a map must place `TRANSITION_TO_MAP` again.
 
 ### The state machine
 

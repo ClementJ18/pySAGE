@@ -11,7 +11,9 @@ file system with that base install beneath.
 
 A `.sagepatch` names the patched `game.dat` the data is written for. `GameContext.apply_engine`
 teaches the `sage_ini` model the INI surface it adds - fields, block types, name-table tokens -
-before the data loads, so a patched field reads as the field it is.
+before the data loads, so a patched field reads as the field it is, and lays the script actions
+its patches add over the stock template catalogue, so a patched action reads and is offered as
+the action it is.
 """
 
 from __future__ import annotations
@@ -28,10 +30,12 @@ from sage_ini.engine import STOCK, Engine, load_engine
 from sage_ini.loader import load_game
 from sage_ini.model.game import Game
 from sage_map.map import Map, parse_map
+from sage_patch.sagepatch import rebuild
 from sage_utils.installs import find_install, user_data_dir
 from sage_utils.vfs import VirtualFileSystem, mount_order
 from sage_worldbuilder.categories import MapCategory, MapEntry, list_maps
 from sage_worldbuilder.document import MapDocument
+from sage_worldbuilder.templates import use_patches
 
 __all__ = [
     "GameContext",
@@ -168,12 +172,16 @@ class GameContext:
         return cls(layers, layers.filesystem(), user_data, engine=_read_engine(layers.sagepatch))
 
     def apply_engine(self) -> list[str]:
-        """Make the `sage_ini` model describe this context's engine, replacing whichever was
-        active, and return what went wrong reading or applying it (empty when nothing did).
+        """Make the `sage_ini` model and the script template catalogue describe this context's
+        engine, replacing whichever was active, and return what went wrong reading or applying it
+        (empty when nothing did). The catalogue takes the script actions the engine's patches add
+        (`sage_worldbuilder.templates.use_patches`).
 
-        The model is process state, read by everything that looks at a loaded game, so this runs
-        on the thread that owns the game - before `load`, which does not apply it."""
-        return [*self.engine.warnings, *self.engine.apply()]
+        Both are process state, read by everything that looks at a loaded game, so this runs on
+        the thread that owns the game - before `load`, which does not apply it."""
+        patches, problems = rebuild(self.engine)
+        use_patches(patches)
+        return [*self.engine.warnings, *self.engine.apply(), *problems]
 
     def art_filesystem(self) -> VirtualFileSystem:
         """Where textures are found: the game's own file system, with the base install beneath

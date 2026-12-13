@@ -1,20 +1,94 @@
 """Special-power and modifier views: which module drives a power, what it does (fired
-weapon, summon chain - eggs hatched - or attribute modifier), its cooldown, and the
-mounted-form toggle."""
+weapon, summon tree, attribute modifier, or condition flags it switches on),
+its cooldown, and the mounted-form toggle."""
 
 from sage_ini.model.behaviors import (
-    CreateObjectDieBehavior,
-    LifetimeUpdate,
+    ActivateModuleSpecialPower,
+    HeroModeSpecialAbilityUpdate,
     OCLSpecialPower,
-    SlowDeathBehavior,
     SpecialPowerModule,
     ToggleMountedSpecialAbilityUpdate,
     WeaponFireSpecialAbilityUpdate,
 )
 from sage_ini.model.game import Game
-from sage_ini.model.state import modifier_entries
-from sage_utils.views.base import all_modules, find_behavior, safe
+from sage_ini.model.state import MOUNTED_CONDITION, modifier_entries
+from sage_utils.views.base import all_modules, safe
+from sage_utils.views.summons import summon_tree
 from sage_utils.views.weapons import weapon_nuggets
+
+# The weapon-set flag (and model condition) a HeroModeSpecialAbilityUpdate sets while active.
+HERO_MODE_CONDITION = "WEAPONSET_HERO_MODE"
+
+
+def _trigger_conditions(module) -> set[str]:
+    """The model conditions a special ability's `TriggerModelCondition` sets, written as
+    `ModelConditionState:FLAG [FLAG ...]` (e.g. hero mode switching to the sword set)."""
+    raw = module._fields.get("TriggerModelCondition")
+    if raw is None:
+        return set()
+    tokens = raw if isinstance(raw, list) else str(raw).split()
+    flags = set()
+    for token in tokens:
+        flag = str(token).rsplit(":", 1)[-1].strip().upper()
+        if flag:
+            flags.add(flag)
+    return flags
+
+
+def _modifier_name(raw) -> str:
+    """The ModifierList name in a raw `AttributeModifier`-style field."""
+    return str(raw[-1] if isinstance(raw, list) else raw).split()[0]
+
+
+def _area_buffs(game, obj, module) -> list[dict]:
+    """The buffs an ActivateModuleSpecialPower hands out: each `TriggerSpecialPower` module
+    tag resolved to the SpecialPowerModule on `obj` (own module first, then inherited)
+    whose `AttributeModifier` it fires. Each entry is `{"modifier", "modifier_name",
+    "range", "affects", "affects_self"}`; `modifier` is None when the list isn't loaded."""
+    by_tag: dict[str, object] = {}
+    for candidate in all_modules(obj):
+        # A module's name is its header, `<Class> <ModuleTag>`; the tag is the last token.
+        tokens = str(candidate.name).split()
+        if tokens:
+            by_tag.setdefault(tokens[-1], candidate)
+    raw = module._fields.get("TriggerSpecialPower")
+    entries = raw if isinstance(raw, list) else [raw] if raw is not None else []
+    buffs = []
+    for entry in entries:
+        tokens = str(entry).split()
+        target = by_tag.get(tokens[0]) if tokens else None
+        if not isinstance(target, SpecialPowerModule):
+            continue
+        mod_raw = target._fields.get("AttributeModifier")
+        if mod_raw is None:
+            continue
+        name = _modifier_name(mod_raw)
+        affects = target._fields.get("AttributeModifierAffects")
+        buffs.append(
+            {
+                "modifier": game.modifiers.get(name),
+                "modifier_name": name,
+                "range": safe(lambda t=target: t.AttributeModifierRange),
+                "affects": " ".join(affects) if isinstance(affects, list) else affects,
+                "affects_self": bool(safe(lambda t=target: t.AttributeModifierAffectsSelf)),
+            }
+        )
+    return buffs
+
+
+def modifier_duration(modifier_list) -> float | None:
+    """A ModifierList's `Duration` in seconds (stored in ms, `#define`s resolved), or None
+    when it declares none (a permanent / aura-refreshed modifier)."""
+    if modifier_list is None:
+        return None
+    raw = modifier_list._fields.get("Duration")
+    if raw is None:
+        return None
+    value = raw[-1] if isinstance(raw, list) else raw
+    game = getattr(modifier_list, "_game", None)
+    resolved = game.get_macro(str(value)) if game is not None else value
+    milliseconds = safe(lambda: float(resolved))
+    return None if milliseconds is None else milliseconds / 1000
 
 
 def _special_power_modules(obj, name) -> list:
@@ -54,77 +128,6 @@ def _special_weapon_view(game, module) -> dict | None:
     }
 
 
-def _ocl_created_names(ocl) -> list[str]:
-    """The object names an ObjectCreationList places (across its CreateObject blocks),
-    in first-seen order."""
-    if ocl is None:
-        return []
-    names: list[str] = []
-    for create in safe(lambda: ocl.CreateObject, []) or []:
-        for entry in safe(lambda c=create: c.ObjectNames, []) or []:
-            obj_name = getattr(entry, "name", None) or str(entry)
-            if obj_name and obj_name not in names:
-                names.append(obj_name)
-    return names
-
-
-def _hatch_ocls(obj) -> list:
-    """The ObjectCreationLists `obj` spawns when it dies - a summon egg's hatch - from a
-    CreateObjectDie's `CreationList` or a SlowDeathBehavior's `OCL` (grouped by death
-    phase)."""
-    ocls = []
-    for module in all_modules(obj):
-        if isinstance(module, CreateObjectDieBehavior):
-            ocl = safe(lambda m=module: m.CreationList)
-            if ocl is not None:
-                ocls.append(ocl)
-        elif isinstance(module, SlowDeathBehavior):
-            grouped = safe(lambda m=module: m.OCL, {}) or {}
-            for bucket in grouped.values():
-                ocls.extend(ocl for ocl in bucket if ocl is not None)
-    return ocls
-
-
-def _is_summon_egg(obj) -> bool:
-    """Whether `obj` is a summon egg: a placeholder that auto-dies (a LifetimeUpdate)
-    *and* hatches a payload from a death behavior. Both halves are required, to tell it
-    apart from a real unit that merely drops debris on death."""
-    has_lifetime = any(isinstance(m, LifetimeUpdate) for m in all_modules(obj))
-    return has_lifetime and bool(_hatch_ocls(obj))
-
-
-# Eggs can chain (an egg hatches an egg), and CreateObjectDie cascades are common,
-# so the walk is depth-capped and remembers the eggs it has already opened.
-_MAX_SUMMON_DEPTH = 8
-
-
-def _resolve_summons(game, names, *, _seen=None, _depth=0) -> list[dict]:
-    """Expand summoned object names into a navigable chain, hatching any eggs. Each entry
-    is `{"name", "summoned"}`: a summon egg's `summoned` holds the objects it hatches
-    (resolved recursively); a real object's is empty."""
-    seen = set() if _seen is None else _seen
-    chain: list[dict] = []
-    for name in names:
-        node = {"name": name, "summoned": []}
-        obj = game.objects.get(name)
-        unopened_egg = (
-            obj is not None
-            and name not in seen
-            and _depth < _MAX_SUMMON_DEPTH
-            and _is_summon_egg(obj)
-        )
-        if unopened_egg:
-            seen.add(name)
-            hatched: list[str] = []
-            for ocl in _hatch_ocls(obj):
-                for hatched_name in _ocl_created_names(ocl):
-                    if hatched_name not in hatched:
-                        hatched.append(hatched_name)
-            node["summoned"] = _resolve_summons(game, hatched, _seen=seen, _depth=_depth + 1)
-        chain.append(node)
-    return chain
-
-
 def special_power_cooldown(game: Game, name: str) -> float | None:
     """A SpecialPower's recharge time in whole seconds (its `ReloadTime`, stored in
     milliseconds), or None when the power isn't loaded or declares no reload."""
@@ -141,18 +144,31 @@ def special_power_view(game: Game, obj, name: str) -> dict:
     payload field is filled, the rest left empty:
 
     - "weapon" - a WeaponFireSpecialAbilityUpdate fires `weapon`.
-    - "modifier" - a SpecialPowerModule applies `modifier` (an AttributeModifier).
-    - "summon" - an OCLSpecialPower spawns the `summoned` chain.
+    - "modifier" - a SpecialPowerModule's `AttributeModifier`, or a
+      HeroModeSpecialAbilityUpdate's `HeroAttributeModifier` (with `WEAPONSET_HERO_MODE` and
+      its `TriggerModelCondition` flags in `conditions`), applies `modifier`.
+    - "condition" - an in-place ToggleMountedSpecialAbilityUpdate (no `MountedTemplate`)
+      switches on the `MOUNTED` condition.
+    - "transform" - a ToggleMountedSpecialAbilityUpdate with a `MountedTemplate` swaps the
+      unit for another object; `transforms_into` lists those raw object names.
+    - "summon" - an OCLSpecialPower spawns `summoned`, a `summon_tree` of `SummonNode`s.
+    - "area_buff" - an ActivateModuleSpecialPower fires SpecialPowerModules whose
+      AttributeModifiers buff the units around the target (`area_buffs`, see `_area_buffs`).
     - "" - nothing resolvable; only `name` is known.
 
-    `cooldown` is the recharge time in seconds, or None.
+    `conditions` are the model-condition / weapon-set flags the power holds on while active
+    (they pick the Armor/Weapon/LocomotorSet and CommandSet). `cooldown` is the recharge
+    time in seconds, or None.
     """
     view: dict = {
         "name": name,
         "kind": "",
         "weapon": None,
         "modifier": None,
+        "conditions": set(),
         "summoned": [],
+        "area_buffs": [],
+        "transforms_into": [],
         "cooldown": special_power_cooldown(game, name),
     }
     modules = _special_power_modules(obj, name)
@@ -169,8 +185,15 @@ def special_power_view(game: Game, obj, name: str) -> dict:
         if isinstance(module, OCLSpecialPower):
             view["kind"] = "summon"
             ocl = safe(lambda m=module: m.OCL)
-            view["summoned"] = _resolve_summons(game, _ocl_created_names(ocl))
+            view["summoned"] = summon_tree(game, ocl)
             return view
+    for module in modules:
+        if isinstance(module, ActivateModuleSpecialPower):
+            buffs = _area_buffs(game, obj, module)
+            if buffs:
+                view["kind"] = "area_buff"
+                view["area_buffs"] = buffs
+                return view
     for module in modules:
         # Matched on the raw field so it classifies even when the ModifierList block
         # lives in another (unloaded) source; the resolved list may then be None.
@@ -181,6 +204,30 @@ def special_power_view(game: Game, obj, name: str) -> dict:
             mod_name = str(raw[-1] if isinstance(raw, list) else raw).split()[0]
             view["kind"] = "modifier"
             view["modifier"] = game.modifiers.get(mod_name)
+            return view
+    for module in modules:
+        if isinstance(module, HeroModeSpecialAbilityUpdate):
+            raw = module._fields.get("HeroAttributeModifier")
+            if raw is not None:
+                mod_name = str(raw[-1] if isinstance(raw, list) else raw).split()[0]
+                view["modifier"] = game.modifiers.get(mod_name)
+            view["kind"] = "modifier"
+            view["conditions"] = {HERO_MODE_CONDITION} | _trigger_conditions(module)
+            return view
+    forms = [
+        form
+        for module in modules
+        if isinstance(module, ToggleMountedSpecialAbilityUpdate)
+        and (form := _mounted_form(module)) is not None
+    ]
+    if forms:
+        view["kind"] = "transform"
+        view["transforms_into"] = list(dict.fromkeys(forms))
+        return view
+    for module in modules:
+        if isinstance(module, ToggleMountedSpecialAbilityUpdate):
+            view["kind"] = "condition"
+            view["conditions"] = {MOUNTED_CONDITION}
             return view
     return view
 
@@ -200,10 +247,31 @@ def modifier_view(modifier_list) -> dict:
     return {"name": getattr(modifier_list, "name", None), "modifiers": rows}
 
 
-def mounted_template(obj) -> str | None:
-    """The raw name of the object a unit's ToggleMountedSpecialAbilityUpdate mounts it
-    into (its `MountedTemplate`), or None when there is no such module."""
-    behavior = find_behavior(obj, ToggleMountedSpecialAbilityUpdate)
-    if behavior is None:
+def _mounted_form(module) -> str | None:
+    """A ToggleMountedSpecialAbilityUpdate's raw `MountedTemplate` name, or None when it
+    mounts in place. Read from the raw field so an unloaded target still names itself."""
+    raw = module._fields.get("MountedTemplate")
+    if raw is None:
         return None
-    return getattr(safe(lambda: behavior.MountedTemplate), "name", None)
+    token = raw[-1] if isinstance(raw, list) else raw
+    name = getattr(token, "name", None) or str(token).split()[0]
+    return name or None
+
+
+def mounted_templates(obj) -> list[str]:
+    """The raw names of every object a unit's ToggleMountedSpecialAbilityUpdate modules
+    swap it into (their `MountedTemplate`s), in module order, without duplicates. A unit
+    can carry several, e.g. one per alternate form."""
+    forms = [
+        form
+        for module in all_modules(obj)
+        if isinstance(module, ToggleMountedSpecialAbilityUpdate)
+        and (form := _mounted_form(module)) is not None
+    ]
+    return list(dict.fromkeys(forms))
+
+
+def mounted_template(obj) -> str | None:
+    """The first of `mounted_templates`, or None when the unit has no such module."""
+    forms = mounted_templates(obj)
+    return forms[0] if forms else None

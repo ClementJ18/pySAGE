@@ -15,6 +15,9 @@ __all__ = [
     "CASTLE_COMMAND_RECEIVER_STOCK",
     "CASTLE_COMMAND_RECEIVER_FAIL",
     "CASTLE_COMMAND_RECEIVER_RESUME",
+    "CANCEL_CONSTRUCT_OWNER_CHECK",
+    "CANCEL_CONSTRUCT_OWNER_CHECK_BYTES",
+    "CANCEL_CONSTRUCT_OWNER_CHECK_RESUME",
     "CASTLE_COMMAND_ANCHORS",
     "GAME_MESSAGE_GET_ARGUMENT_DATA",
     "GAME_MESSAGE_GET_ARGUMENT_TYPE",
@@ -144,6 +147,12 @@ __all__ = [
     "GAME_RULES_COMMAND_POINT_FACTOR_OPTIONS_BYTES",
     "GAME_RULES_NAMES",
     "GAME_RULES_POPULATE",
+    "GAME_RULES_STARTING_RESOURCES",
+    "GAME_RULES_STARTING_RESOURCES_BYTES",
+    "GAME_RULES_STARTING_RESOURCES_COUNT",
+    "GAME_RULES_STARTING_RESOURCES_OPTIONS",
+    "GAME_RULES_STARTING_RESOURCES_OPTIONS_BYTES",
+    "GAME_RULES_VALUE_LABEL",
     "GAME_SLOT_ACCEPTED",
     "GAME_SLOT_COLOR",
     "GAME_SLOT_IS_OCCUPIED",
@@ -562,6 +571,36 @@ GAME_RULES_COMMAND_POINT_FACTOR_OPTIONS_BYTES = bytes.fromhex(
     "1028c80010270000"
 )
 GAME_RULES_COMMAND_POINT_FACTOR_COUNT = 7
+#: Rule set 0's first combo, `RULE:InitialResources`: the starting money `Player::init` gives every
+#: player from `GAME_INFO_STARTING_RESOURCES`, unclamped (`TheGlobalData`'s `DefaultStartingCash`
+#: only when there is no `TheGameInfo`). `MultiplayerSettings`' `InitialCredits*` fields play no
+#: part in it.
+GAME_RULES_STARTING_RESOURCES = 0x00C825E0
+GAME_RULES_STARTING_RESOURCES_BYTES = bytes.fromhex(
+    "04000000"  # rule 4
+    "8825c800"  # options -> GAME_RULES_STARTING_RESOURCES_OPTIONS
+    "0b000000"  # count
+    "02000000"  # default index (1000)
+)
+GAME_RULES_STARTING_RESOURCES_OPTIONS = 0x00C82588
+#: The eleven `{label, value}` pairs, all labelled `GAME_RULES_VALUE_LABEL`: 500, 750, 1000, 1200,
+#: 1400, 1600, 1800, 2000, 2500, 3000, 4000.
+GAME_RULES_STARTING_RESOURCES_OPTIONS_BYTES = bytes.fromhex(
+    "0428c800f4010000"
+    "0428c800ee020000"
+    "0428c800e8030000"
+    "0428c800b0040000"
+    "0428c80078050000"
+    "0428c80040060000"
+    "0428c80008070000"
+    "0428c800d0070000"
+    "0428c800c4090000"
+    "0428c800b80b0000"
+    "0428c800a00f0000"
+)
+GAME_RULES_STARTING_RESOURCES_COUNT = 11
+#: `"VALUE:Value"` in `.rdata`, the string-table key Initial Resources labels its entries with.
+GAME_RULES_VALUE_LABEL = 0x00C82804
 GAME_RULES_POPULATE = 0x00986B1C
 #: The rules' string-table labels, ten `const char *` by rule (`0x00960B14` reads a checkbox's or
 #: combo's title here): `RULE:AllowCustomHeroes`, `RULE:ClanGame` (`GAME_RULES_CLAN_GAME_LABEL`),
@@ -1166,6 +1205,12 @@ CASTLE_COMMAND_RECEIVER = 0x0077C324
 CASTLE_COMMAND_RECEIVER_STOCK = bytes.fromhex("0f84bc0c0000")
 CASTLE_COMMAND_RECEIVER_FAIL = 0x0077CFE6
 CASTLE_COMMAND_RECEIVER_RESUME = 0x0077C32A
+#: `MSG_DOZER_CANCEL_CONSTRUCT` (`0x41B`) in the dispatch: with the object in `esi`, after the
+#: dead test, `mov ecx, esi` / `call getControllingPlayer` before the owner check. The cancel
+#: refunds `Object+0x33C` (or a repairing structure's repair price) and destroys or kills it.
+CANCEL_CONSTRUCT_OWNER_CHECK = 0x0077B1BF
+CANCEL_CONSTRUCT_OWNER_CHECK_BYTES = bytes.fromhex("8bcee8b204f1ff")
+CANCEL_CONSTRUCT_OWNER_CHECK_RESUME = 0x0077B1C6
 GAME_MESSAGE_GET_ARGUMENT_DATA = 0x00710C9E
 GAME_MESSAGE_GET_ARGUMENT_TYPE = 0x00710CC0
 GAME_MESSAGE_COPY_CTOR = 0x00712965

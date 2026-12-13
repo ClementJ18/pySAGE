@@ -52,10 +52,9 @@ sage-verify = "sage_verify.__main__:main"
 sage-vp6 = "sage_vp6.__main__:main"
 sage-worldbuilder-mcp = "sage_worldbuilder.mcp_server.__main__:main"
 
-# Desktop apps; each needs its extra installed (ui / wiki / lint-ui / asset-ui / cah-ui).
+# Desktop apps; each needs its extra installed (ui / lint-ui / asset-ui / cah-ui / worldbuilder).
 [project.gui-scripts]
 sage-ui = "sage_ui.app:main"
-sage-wiki = "sage_wiki.app:main"
 sage-lint-ui = "sage_lint.ui.app:main"
 sage-asset-ui = "sage_asset.ui.app:main"
 sage-cah-ui = "sage_cah.ui.app:main"
@@ -70,14 +69,6 @@ ui = [
 
 lint-ui = [
     "PyQt6>=6.6",
-]
-
-wiki = [
-    "mwclient>=0.11", 
-    "mwparserfromhell>=0.7", 
-    "PyQt6>=6.6", 
-    "pybig>=0.6",
-    "keyring>=24",
 ]
 
 asset-ui = [
@@ -135,7 +126,6 @@ vp6 = [
 all = [
     "pysage-tools[ui]",
     "pysage-tools[lint-ui]",
-    "pysage-tools[wiki]",
     "pysage-tools[asset-ui]",
     "pysage-tools[cah-ui]",
     "pysage-tools[apt]",
@@ -155,7 +145,7 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["sage_apt*", "sage_asset*", "sage_ini*", "sage_lint*", "sage_map*", "sage_patch*", "sage_live*", "sage_replay*", "sage_test*", "sage_save*", "sage_utils*", "sage_wiki*", "sage_ui*", "sage_w3d*", "sage_cah*", "sage_verify*", "sage_vp6*", "sage_worldbuilder*"]
+include = ["sage_apt*", "sage_asset*", "sage_ini*", "sage_lint*", "sage_map*", "sage_patch*", "sage_live*", "sage_replay*", "sage_test*", "sage_save*", "sage_utils*", "sage_ui*", "sage_w3d*", "sage_cah*", "sage_verify*", "sage_vp6*", "sage_worldbuilder*"]
 
 [tool.setuptools.package-data]
 # Every file a package opens at runtime; tests/test_packaging.py checks they all ship.
@@ -183,7 +173,6 @@ sage_worldbuilder = [
     "assets/worldbuilder_icons/*/*.cur",
 ]
 sage_ui = ["*.ico"]
-sage_wiki = ["*.ico"]
 sage_utils = ["assets/*.png", "assets/*.svg"]  # portrait background + overlays (textures.py), check mark (styles.py)
 "sage_lint.ui" = ["*.ico"]
 
@@ -227,7 +216,7 @@ select = [
 
 [tool.mypy]
 python_version = "3.12"  # matches requires-python: catch 3.13-only API use on the lowest floor
-files = ["sage_apt", "sage_asset", "sage_ini", "sage_lint", "sage_live", "sage_map", "sage_patch", "sage_replay", "sage_save", "sage_test", "sage_utils", "sage_w3d", "sage_cah", "sage_verify", "sage_vp6", "sage_worldbuilder", "sage_ui", "sage_wiki", "examples/sage_live"]
+files = ["sage_apt", "sage_asset", "sage_ini", "sage_lint", "sage_live", "sage_map", "sage_patch", "sage_replay", "sage_save", "sage_test", "sage_utils", "sage_w3d", "sage_cah", "sage_verify", "sage_vp6", "sage_worldbuilder", "sage_ui", "examples/sage_live"]
 # `examples/sage_live` drives a live game the test suite cannot reach, so mypy is its only check.
 disable_error_code = ["annotation-unchecked"]
 # The one-off RE scans ruff skips above.
@@ -235,7 +224,7 @@ exclude = ["sage_patch/scripts/"]
 
 [[tool.mypy.overrides]]
 # Untyped optional dependencies; `sublime*` exist only inside Sublime Text itself.
-module = ["reversebox.*", "PyQt6.*", "pyBIG.*", "PIL.*", "OpenGL.*", "numpy.*", "capstone.*", "pefile", "unicorn.*", "sublime", "sublime_plugin", "mwclient.*", "mwparserfromhell.*", "keyring.*"]
+module = ["reversebox.*", "PyQt6.*", "pyBIG.*", "PIL.*", "OpenGL.*", "numpy.*", "capstone.*", "pefile", "unicorn.*", "sublime", "sublime_plugin"]
 ignore_missing_imports = true
 
 # Qt code that predates annotations is not type-checked yet; the Qt-free code beside it is.
@@ -262,5 +251,5 @@ module = ["sage_worldbuilder.ui.*"]
 ignore_errors = true
 
 [[tool.mypy.overrides]]
-module = ["sage_ui.browser", "sage_ui.extract", "sage_ui.object_browser", "sage_ui.unit_panel", "sage_wiki.window", "sage_wiki.cards.*"]
+module = ["sage_ui.browser", "sage_ui.extract", "sage_ui.object_browser", "sage_ui.unit_panel"]
 ignore_errors = true

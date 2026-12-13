@@ -4,8 +4,8 @@ A weapon's `DamageScalar` lines scope a multiplier to an object filter (`250% AN
 To summarise a weapon for an infobox we name the recognisable filter shapes: `+HERO +MACHINE
 +MONSTER` is a "Single" target (a unit not in a horde), `+STRUCTURE` is a "Structure".
 `ARCHETYPES` maps a filter's shape to that label; `nugget_targets` interprets the multiplier
-context (0% excludes, >100% is a bonus) on top of the label. The wiki infobox (sage_wiki.weapons)
-and the searcher's weapon card both explain a nugget's targets through it.
+context (0% excludes, >100% is a bonus) on top of the label. pySAGE-edain's wiki infobox
+(sage_wiki.weapons) and the searcher's weapon card both explain a nugget's targets through it.
 
 The key is the `(included, excluded)` pair of object/kindof name sets, so `+INFANTRY -CAVALRY
 -HERO` ("infantry, but not cavalry/hero") stays distinct from `+CAVALRY +HERO +INFANTRY`. The

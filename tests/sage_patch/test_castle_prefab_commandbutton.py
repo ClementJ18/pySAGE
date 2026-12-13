@@ -9,6 +9,7 @@ import pytest
 from sage_patch import addresses as ad
 from sage_patch.patches.economy import command_point_cost as cost
 from sage_patch.patches.experimental import castle_prefab as cp
+from sage_patch.patches.utils import script_actions as sa
 from sage_patch.registry import PATCHES
 from sage_patch.utils import file_offset, u32
 
@@ -26,6 +27,7 @@ def _image() -> bytearray:
         {
             **cost.ANCHORS,
             **{v: e[0] for v, e in cost.CommandPointCostPatch._HOOKS.items()},
+            **sa.GAME_HOST_STOCK,
             **cp.ANCHORS,
             **{va: e[0] for va, e in cp.HOOKS.items()},
             **{cp._slot_va(i): u32(ad.SCRIPT_ACTION_EPILOGUE) for i in cp.ACTION_IDS},

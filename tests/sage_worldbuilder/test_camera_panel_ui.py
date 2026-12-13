@@ -24,6 +24,7 @@ from sage_worldbuilder.camera.keys import (  # noqa: E402
     LOCAL,
     LOOK_KEY,
     NAMED_CAMERA,
+    PICKED,
     ROTATE,
     WORLD,
     Editor,
@@ -314,6 +315,7 @@ def test_the_objects_go_away_with_the_panel(window):
     panel, _animation = keyed(window)
     assert window.map_view.camera_scene is not None
     window.camera_dock.hide()
+    window.camera_timeline_dock.hide()  # the timeline keeps them on the map too
     assert window.map_view.camera_scene is None
     window.camera_animations_action.trigger()
     assert window.map_view.camera_scene is not None
@@ -349,3 +351,100 @@ def test_a_drag_keeps_hold_of_the_key_it_is_dragging(window):
     assert window.map_view.camera_scene.selected == (CAMERA_KEY, 0)
     assert window.document.stack.undo_label == "Move Camera Key"
     assert key.position[0] > 0.0
+
+
+def test_shift_clicked_keys_are_dragged_as_a_group(window):
+    panel, animation = keyed(window, FREE, frames=21)
+    window.current_view = lambda: CameraView((300.0, 900.0, 0.0), 30.0, 60.0, 500.0, 50.0)
+    panel.set_camera_key(10)
+    keys = camera_keys(animation)
+    panel.key_list.setCurrentRow(0)
+    camera = Camera(
+        target_x=400.0,
+        target_y=400.0,
+        target_z=0.0,
+        yaw=0.0,
+        pitch=50.0,
+        distance=3000.0,
+        width=800,
+        height=600,
+    )
+    editor = Editor(window.execute)
+
+    def view():
+        return ViewState(camera, camera.projector(), window.map_view.camera_scene, ())
+
+    def shift_click(key):
+        assert editor.press(view(), view().project(*key.position), shift=True) == PICKED
+        assert editor.toggled
+        panel.toggle_object(editor.picked)
+
+    shift_click(keys[2])
+    scene = window.map_view.camera_scene
+    assert scene.group == {(CAMERA_KEY, 0), (CAMERA_KEY, 2)}
+    assert panel.timeline.strip.selection == {(CAMERA_KEY, 0), (CAMERA_KEY, 20)}
+    assert scene.selected == (CAMERA_KEY, 2)  # the one clicked carries the handles
+    before = [tuple(key.position) for key in keys]
+    axes = handle_axes(scene.chosen, WORLD)
+    tip = view().project(
+        *handle_tips(keys[2].position, axes, view().handle_length(keys[2].position))[0]
+    )
+    assert editor.press(view(), tip) == DRAGGING
+    editor.move(view(), (tip[0] + 40, tip[1]))
+    editor.move(view(), (tip[0] + 80, tip[1]))
+    editor.release()
+    step = keys[2].position[0] - before[2][0]
+    assert step > 0
+    assert keys[0].position[0] - before[0][0] == pytest.approx(step)
+    assert tuple(keys[1].position) == before[1]  # not selected: left where it was
+    assert window.document.stack.undo_label == "Move Camera Keys"
+    window.document.stack.undo()
+    assert [tuple(key.position) for key in keys] == before
+    assert window.map_view.camera_scene.group == {(CAMERA_KEY, 0), (CAMERA_KEY, 2)}  # kept
+    # Shift+click a selected key again to take it out.
+    shift_click(keys[0])
+    assert window.map_view.camera_scene.group == {(CAMERA_KEY, 2)}
+
+
+def test_double_clicking_a_key_goes_to_its_frame_and_looks_through_it(window):
+    panel, animation = keyed(window, FREE)
+    shown = []
+    panel.view_requested.connect(shown.append)
+    panel.key_list.itemDoubleClicked.emit(panel.key_list.item(1))
+    assert panel.frame == 10 and panel.timeline.strip.frame == 10
+    assert shown[-1].eye == pytest.approx(camera_keys(animation)[1].position, abs=1e-3)
+
+
+def test_an_animation_converts_in_place(window):
+    panel, animation = keyed(window, FREE)
+    assert panel.convert_button.text() == "Convert to Look-at"
+    panel.convert_button.click()
+    converted = panel.selected_animation()
+    assert converted is not animation and converted.animation_type == LOOK
+    assert converted.name == animation.name
+    assert panel.convert_button.text() == "Convert to Free"
+    window.document.stack.undo()
+    assert panel.selected_animation() is animation
+
+
+def test_the_onion_skin_reaches_the_view(window):
+    panel, _animation = keyed(window, FREE, frames=41)
+    scenes = []
+    panel.scene_changed.connect(scenes.append)
+    panel.onion_box.setChecked(True)
+    assert [ghost.frame for ghost in scenes[-1].ghosts] == [0, 10, 20, 30, 40]
+    panel.onion_every.setValue(20)
+    assert [ghost.frame for ghost in scenes[-1].ghosts] == [0, 20, 40]
+    panel.onion_box.setChecked(False)
+    assert scenes[-1].ghosts == []
+
+
+def test_a_frame_becomes_a_named_camera_and_keys_from_one(window):
+    panel, animation = keyed(window, LOOK)
+    panel.timeline.strip.named_camera_requested.emit(10)
+    cameras = window.document.map.named_cameras.cameras
+    assert cameras[-1].name == f"{animation.name} frame 10"
+    assert panel.timeline.strip.named_cameras() == [camera.name for camera in cameras]
+    panel.timeline.strip.named_key_requested.emit(len(cameras) - 1, 5)
+    assert 5 in [key.frame_index for key in camera_keys(animation)]
+    assert 5 in [key.frame_index for key in look_at_keys(animation)]

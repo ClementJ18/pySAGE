@@ -59,6 +59,7 @@ __all__ = [
     "OverlayPainter",
     "arrow_head",
     "draw_label",
+    "ghost_color",
 ]
 
 GRID_COLOR = QColor(255, 255, 255, 45)
@@ -103,6 +104,24 @@ _LAKE_FILL = QColor(60, 130, 220, 90)
 _WATER_EDGE = QColor(110, 180, 255, 210)
 _WAVE = QColor(170, 240, 255, 220)
 CAMERA_PATH = QColor(255, 170, 60, 230)
+# A camera animation's look-at keys and their path, and the key the Cameras panel has chosen.
+LOOK_AT_POINT = QColor(150, 40, 200)
+LOOK_AT_PATH = QColor(190, 150, 230, 220)
+CHOSEN_CAMERA_KEY = QColor(255, 255, 255)
+# The onion skin: a camera at rest is drawn blue, the animation's fastest red, half seen through.
+_GHOST_SLOW = (90, 170, 255)
+_GHOST_FAST = (255, 60, 40)
+_GHOST_ALPHA = 150
+_GHOST_TICK_PIXELS = 12.0
+
+
+def ghost_color(pace: float) -> QColor:
+    """An onion-skin camera's colour for its pace, 0 (still) to 1 (the animation's fastest)."""
+    t = min(max(pace, 0.0), 1.0)
+    mixed = [round(a + (b - a) * t) for a, b in zip(_GHOST_SLOW, _GHOST_FAST, strict=True)]
+    return QColor(mixed[0], mixed[1], mixed[2], _GHOST_ALPHA)
+
+
 # A marker drawn for an agent: unlike any map item's colour, since it is not map data.
 MARKED_REGION = QColor(240, 110, 255)
 _MARKED_REGION_FILL = QColor(240, 110, 255, 28)
@@ -440,6 +459,10 @@ class OverlayPainter:
 
     def _draw_camera_path(self, painter: QPainter) -> None:
         """The chosen camera animation's path on the ground, its keys as squares (Show Path)."""
+        scene = getattr(self, "camera_scene", None)
+        if scene is not None and scene.animation is not None:
+            self._draw_flat_camera_scene(painter, scene)
+            return
         path = self.camera_path
         if path is None:
             return
@@ -454,6 +477,62 @@ class OverlayPainter:
             point = self._to_screen(x, y)
             if point is not None:
                 painter.drawRect(QRectF(point.x() - 4, point.y() - 4, 8, 8))
+
+    def _draw_flat_camera_scene(self, painter: QPainter, scene: Any) -> None:
+        """The Cameras panel's animation seen from above: the camera's path and the look-at
+        point's, camera keys as squares and look-at keys as dots, each labelled with its frame
+        and the chosen one drawn white."""
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        paths = (
+            (scene.camera_path, QPen(CAMERA_PATH, 2)),
+            (scene.look_at_path, QPen(LOOK_AT_PATH, 1.5, Qt.PenStyle.DashLine)),
+        )
+        for points, pen in paths:
+            if points and len(points) >= 2:
+                painter.setPen(pen)
+                self.world_polygon(painter, [(p[0], p[1]) for p in points], closed=False)
+        for ghost in getattr(scene, "ghosts", ()):
+            self._draw_flat_ghost(painter, ghost)
+        for obj in scene.objects:
+            point = self._to_screen(obj.position[0], obj.position[1])
+            if point is None:
+                continue
+            chosen = scene.is_selected(obj)
+            color = CAMERA_PATH if obj.is_camera else LOOK_AT_POINT
+            painter.setPen(QPen(CHOSEN_CAMERA_KEY, 1.5) if chosen else Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(color))
+            box = QRectF(point.x() - 4, point.y() - 4, 8, 8)
+            if obj.is_camera:
+                painter.drawRect(box)
+            else:
+                painter.drawEllipse(box)
+            draw_label(
+                painter,
+                point + QPointF(6, -6),
+                f"f{obj.frame}",
+                CHOSEN_CAMERA_KEY if chosen else color,
+            )
+
+    def _draw_flat_ghost(self, painter: QPainter, ghost: Any) -> None:
+        """An onion-skin camera seen from above: a dot where it stands and a tick the way it
+        faces, coloured by its pace."""
+        point = self._to_screen(ghost.position[0], ghost.position[1])
+        if point is None:
+            return
+        color = ghost_color(ghost.pace)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(color))
+        painter.drawEllipse(point, 3.0, 3.0)
+        ahead = self._to_screen(
+            ghost.position[0] + ghost.forward[0], ghost.position[1] + ghost.forward[1]
+        )
+        if ahead is None:
+            return
+        step = ahead - point
+        length = math.hypot(step.x(), step.y())
+        if length > 1e-6:
+            painter.setPen(QPen(color, 1.5))
+            painter.drawLine(point, point + step * (_GHOST_TICK_PIXELS / length))
 
     def _draw_world_rect(
         self, painter: QPainter, x0: float, y0: float, x1: float, y1: float

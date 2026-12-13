@@ -4,6 +4,12 @@ from __future__ import annotations
 
 __all__ = [
     "GET_MODULE_HANDLE_A_IAT",
+    "OBJECT_FILTER_STORE",
+    "OBJECT_FILTER_STORE_ATEXIT_PUSH",
+    "OBJECT_FILTER_STORE_ATEXIT_PUSH_BYTES",
+    "OBJECT_FILTER_STORE_DTOR",
+    "OBJECT_FILTER_STORE_EXIT",
+    "OBJECT_FILTER_STORE_EXIT_BYTES",
     "AMPERSAND_SCAN",
     "ARCHIVE_FILE_SYSTEM",
     "ARCHIVE_FILE_SYSTEM_LOAD_ARCHIVE",
@@ -107,6 +113,7 @@ __all__ = [
     "IMPORT_FCLOSE",
     "IMPORT_FFLUSH",
     "IMPORT_FOPEN",
+    "IMPORT_FPRESET",
     "IMPORT_FWRITE",
     "IMPORT_GET_LOCAL_TIME",
     "IMPORT_SWPRINTF",
@@ -170,6 +177,9 @@ __all__ = [
     "READ_BINARY_MODE",
     "READ_BINARY_MODE_BYTES",
     "REF_COUNT_RELEASE",
+    "SET_FP_MODE",
+    "SET_FP_MODE_BYTES",
+    "SET_FP_MODE_RESUME",
     "SPRINTF_SLOT",
     "STATIC_NAME_KEY_KEY",
     "STATIC_NAME_KEY_KEY_BYTES",
@@ -246,6 +256,14 @@ WIDE_BLANK_LINE_BYTES = bytes.fromhex("0a000a000000")
 IMPORT_FWRITE = 0x00BD053C
 IMPORT_FFLUSH = 0x00BD065C
 IMPORT_SWPRINTF = 0x00BD0490
+IMPORT_FPRESET = 0x00BD0590
+#: The engine's floating-point mode setter, `void()`: `_fpreset`, then `_controlfp` for 53-bit x87
+#: precision and round-to-nearest. msvcr71's `_fpreset` and `_controlfp` drive the x87 unit only,
+#: so `MXCSR` is never set. 20 callers, among them `GameLogic::update` every logic frame
+#: (`0x0062E6A4`). Its first instruction, `call [IMPORT_FPRESET]`, is six bytes.
+SET_FP_MODE = 0x00440809
+SET_FP_MODE_BYTES = bytes.fromhex("ff159005bd00")
+SET_FP_MODE_RESUME = 0x0044080F
 # `kernel32!GetLocalTime(LPSYSTEMTIME)` - stdcall, so it cleans its own argument.
 # `startRecording` already calls it (`0x0077EBB1`) for the header's timestamp.
 IMPORT_GET_LOCAL_TIME = 0x00BD01D4
@@ -609,3 +627,13 @@ FIND_NEXT_FILE_W_IAT = 0x00BD035C
 FIND_CLOSE_IAT = 0x00BD0170
 #: `msvcr71!wcscmp` in the IAT, cdecl, caller cleans.
 IMPORT_WCSCMP = 0x00BD04A8
+#: The shared `ObjectFilter` descriptor store, a vector of 0x94-byte descriptors. Its static
+#: initializer (`0x00BC410A`) pushes the exit thunk for `atexit`, the thunk's only reference. The
+#: thunk is `mov ecx, store` / `jmp dtor`, the destructor's only caller; the destructor frees the
+#: buffer and leaves begin and end pointing at it.
+OBJECT_FILTER_STORE = 0x00DE78B0
+OBJECT_FILTER_STORE_ATEXIT_PUSH = 0x00BC411A
+OBJECT_FILTER_STORE_ATEXIT_PUSH_BYTES = bytes.fromhex("683fd5bc00")
+OBJECT_FILTER_STORE_EXIT = 0x00BCD53F
+OBJECT_FILTER_STORE_EXIT_BYTES = bytes.fromhex("b9b078de00e9265db9ff")
+OBJECT_FILTER_STORE_DTOR = 0x0076326F

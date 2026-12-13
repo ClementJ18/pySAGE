@@ -24,7 +24,9 @@ sage-worldbuilder [map] [-mod FOLDER]... [-sagepatch FILE]   # or: python -m sag
 - `-mod` mounts an unpacked mod over the install, as the game's own switch does; repeated, a later
   mod wins.
 - `-sagepatch` reads a patched `game.dat`'s `.sagepatch`, so the fields and tokens its patches add
-  are game data rather than errors (with `desert-weather`, Map Settings offers Desert).
+  are game data rather than errors (with `desert-weather`, Map Settings offers Desert), and the
+  script actions they add are offered in the script editor (with `map-transition`, Map_ / Load
+  another map, carrying the local player's army).
 
 For mappers without Python, `pyinstaller sage_worldbuilder/sage-worldbuilder.spec` builds
 `dist/WorldbuilderV2.exe`.
@@ -107,8 +109,12 @@ repaired; the Build List panel and tool edit a skirmish AI's build list.
 **Export and import.** A `.scb` library exports chosen players' units and scripts, and imports into
 another map as one undoable edit, resolving size, name and player clashes as WorldBuilder does.
 
-**Cameras, lighting and sound.** Camera-animation keys stand in the 3D view with drag handles, with a
-preview pane. Named cameras are saved and gone to. Global Light and Environment Options edit
+**Cameras, lighting and sound.** Camera-animation keys stand in the 3D view with drag handles and
+frame labels (arrows to move a key, rings to turn it: drag along a ring), with a preview pane; Shift+click several to drag them as a group. The **Camera Timeline** dock shows the keys by frame: scrub,
+select several, drag keys in time, scale a selection or the whole animation in time, copy and paste
+keys between frames and animations, and key a frame from a named camera or save one as a named
+camera; animations convert between free and look-at, and an onion skin shows the camera's pace
+(beyond WorldBuilder). Named cameras are saved and gone to. Global Light and Environment Options edit
 lighting, bloom and textures. **Listen To Map** plays nearby ambient sounds. **Set LOD** picks a
 static detail level and drops `Draw` modules the game would drop at it.
 

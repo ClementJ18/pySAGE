@@ -5,18 +5,27 @@ Named Cameras lists the map's named cameras: New saves the view shown as a new o
 replaces the chosen one's with the view, Go To shows it, and its fields are edited in place (angles
 in degrees, as the dialog's sliders show them).
 
-Camera Animations lists the map's animations: add a free or a look-at animation, copy or remove
-one, and edit its name, length and start offset. The frame slider shows the animation at a frame in
-the camera preview, a pane in the corner of the 3D view, so the view being worked in never moves.
-Play runs it (at 30 frames a second with Real time, else as fast as the view redraws), and Loop
-starts it again at the end. Set Camera Key keys the camera at the frame from the view, Set Look-at
-Key keys what a look-at animation looks at from the view's target, and a key's interpolation is
-Smooth (spline) or Linear.
+Camera Animations lists the map's animations: add a free or a look-at animation, copy, convert
+(free to look-at or back, keeping its name so scripts still play it: `transfer.converted`) or
+remove one, and edit its name, length and start offset. The frame slider shows the animation at a
+frame in the camera preview, a pane in the corner of the 3D view, so the view being worked in never
+moves.
+The panel's timeline (`camera_timeline.CameraTimeline`, docked on its own along the bottom) shows
+the keys at their frames, moves and scales them in time, and carries the transport: Play runs the
+animation (at 30 frames a second with Real time, else as fast as the view redraws), and Loop
+starts it again at the end. The key list here is the same keys as rows. Set Camera Key keys the
+camera at the frame from the view, Set Look-at Key keys what a look-at animation looks at from
+the view's target, and a key's interpolation is Smooth (spline) or Linear.
 
 Every key is also an object in the 3D view: a camera, or a marker for a look-at point. Choosing one
 (in the list, or by clicking it) puts drag handles on it, along the map's axes or the camera's own
 and either moving it or turning it, and its position, facing and focal length are the fields below
-the list. Show Camera Path and Show Look-at Path draw the tracks the animation follows.
+the list. Show Camera Path and Show Look-at Path draw the tracks the animation follows, and Onion
+skin draws the camera every so many frames, blue where it is slow and red where it is fastest.
+
+The timeline's menu makes a named camera of a frame and keys a frame from a named camera; the panel
+does both (`named_camera_from_frame`, `key_from_named`). Double-clicking a key in the list moves
+the playhead to its frame and the view to look through the camera there (`go_to_key`).
 """
 
 from __future__ import annotations
@@ -93,8 +102,17 @@ from sage_worldbuilder.camera.named import (
     set_look_at_key,
     view_pose,
 )
+from sage_worldbuilder.camera.timeline import KeyRef, key_index
+from sage_worldbuilder.camera.transfer import (
+    convert_command,
+    full_pose,
+    key_from_named_command,
+    named_camera_command,
+)
 from sage_worldbuilder.commands import Command, CompositeCommand, SetAttribute
 from sage_worldbuilder.document import MapDocument
+from sage_worldbuilder.terrain.surface import ray_hit
+from sage_worldbuilder.ui.camera_timeline import CameraTimeline
 
 __all__ = ["CameraHost", "CameraPanel"]
 
@@ -135,6 +153,16 @@ class CameraPanel(QWidget):
         super().__init__(parent)
         self.host = host
         self._updating = False
+        # The timeline lives in a dock of its own; the window docks it.
+        self.timeline = CameraTimeline(host.execute, host.show_status)
+        self.timeline.frame_requested.connect(self._timeline_frame)
+        self.timeline.key_chosen.connect(self._timeline_chose)
+        self.timeline.key_requested.connect(self._timeline_key_requested)
+        self.timeline.selection_changed.connect(self._send_scene)
+        self.timeline.hit = self._terrain_hit
+        self.timeline.strip.named_cameras = lambda: [camera.name for camera in self._cameras()]
+        self.timeline.named_camera_requested.connect(self.named_camera_from_frame)
+        self.timeline.named_key_requested.connect(self.key_from_named)
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs)
@@ -144,9 +172,14 @@ class CameraPanel(QWidget):
         # The paths through the chosen animation, kept while it is unchanged: rebuilding them
         # every frame of playback would cost more than drawing them.
         self._paths: tuple[list[Vec3], list[Vec3]] | None = None
+        # The onion skin, kept the same way, with the spacing it was made at.
+        self._ghosts: tuple[int, list[camera_edit.Ghost]] | None = None
         # The camera object chosen, kept across a refresh: an edit rebuilds the lists below, and
         # the drag that made it must not let go of what it is dragging.
         self._chosen: tuple[str, int] | None = None
+        # The chosen key itself: a retime re-sorts its track, and the key must stay chosen at its
+        # new place in it.
+        self._chosen_object: object | None = None
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.refresh()
@@ -293,6 +326,13 @@ class CameraPanel(QWidget):
             button = QPushButton(text)
             button.clicked.connect(slot)
             buttons.addWidget(button)
+        self.convert_button = QPushButton("Convert to Look-at")
+        self.convert_button.setToolTip(
+            "Turn the animation into the other kind, keeping its name, length and what the "
+            "camera sees at each key."
+        )
+        self.convert_button.clicked.connect(self.convert_animation)
+        buttons.addWidget(self.convert_button)
         column.addLayout(buttons)
         form = QFormLayout()
         self.animation_name = QLineEdit()
@@ -321,15 +361,11 @@ class CameraPanel(QWidget):
         self.frame_box = QSpinBox()
         self.frame_box.valueChanged.connect(self.frame_slider.setValue)
         timeline.addWidget(self.frame_box, 0, 3)
-        self.play_button = QPushButton("Play")
-        self.play_button.setCheckable(True)
+        # The transport is on the timeline.
+        self.play_button = self.timeline.play_button
         self.play_button.toggled.connect(self._play_toggled)
-        timeline.addWidget(self.play_button, 1, 0)
-        self.loop_box = QCheckBox("Loop")
-        timeline.addWidget(self.loop_box, 1, 1)
-        self.real_time_box = QCheckBox("Real time")
-        self.real_time_box.setChecked(True)
-        timeline.addWidget(self.real_time_box, 1, 2)
+        self.loop_box = self.timeline.loop_box
+        self.real_time_box = self.timeline.real_time_box
         self.path_box = QCheckBox("Camera path")
         self.path_box.setChecked(True)
         self.path_box.toggled.connect(lambda _on: (self._send_path(), self._send_scene()))
@@ -338,13 +374,16 @@ class CameraPanel(QWidget):
 
         self.key_list = QListWidget()
         self.key_list.currentRowChanged.connect(lambda _row: self._show_key())
+        self.key_list.itemDoubleClicked.connect(
+            lambda item: self.go_to_key(self.key_list.row(item))
+        )
         column.addWidget(self.key_list, 1)
         keys = QHBoxLayout()
         self.camera_key_button = QPushButton("Set Camera Key")
-        self.camera_key_button.clicked.connect(self.set_camera_key)
+        self.camera_key_button.clicked.connect(lambda: self.set_camera_key())
         keys.addWidget(self.camera_key_button)
         self.look_key_button = QPushButton("Set Look-at Key")
-        self.look_key_button.clicked.connect(self.set_look_key)
+        self.look_key_button.clicked.connect(lambda: self.set_look_key())
         keys.addWidget(self.look_key_button)
         self.delete_key_button = QPushButton("Delete Key")
         self.delete_key_button.clicked.connect(self.delete_key)
@@ -426,6 +465,22 @@ class CameraPanel(QWidget):
         )
         self.preview_box.toggled.connect(lambda _on: self._send_scene())
         grid.addWidget(self.preview_box, 0, 1)
+        skin = QHBoxLayout()
+        self.onion_box = QCheckBox("Onion skin, every")
+        self.onion_box.setToolTip(
+            "Draw the camera every so many frames, blue where it moves slowly and red where it "
+            "moves fastest, to see its pace without playing it."
+        )
+        self.onion_box.toggled.connect(lambda _on: self._send_scene())
+        skin.addWidget(self.onion_box)
+        self.onion_every = QSpinBox()
+        self.onion_every.setRange(1, 1000)
+        self.onion_every.setValue(10)
+        self.onion_every.setSuffix(" frames")
+        self.onion_every.valueChanged.connect(lambda _value: self._send_scene())
+        skin.addWidget(self.onion_every)
+        skin.addStretch(1)
+        grid.addLayout(skin, 1, 0, 1, 2)
         return group
 
     def _handle_group(self) -> QWidget:
@@ -479,6 +534,47 @@ class CameraPanel(QWidget):
         self.host.execute(add_animation(document.map, copied, "Copy Camera Animation"))
         self.animation_box.setCurrentIndex(len(self._animations()) - 1)
 
+    def go_to_key(self, row: int) -> None:
+        """Double-click on a key in the list: the playhead goes to its frame and the view looks
+        through the camera there."""
+        animation, key = self.selected_animation(), self._object_key(row)
+        if animation is None or key is None:
+            return
+        kind, index = key
+        track = camera_keys(animation) if kind == CAMERA_KEY else look_at_keys(animation)
+        frame = int(track[index].frame_index)
+        self.frame_slider.setValue(frame)
+        pose = full_pose(animation, frame, self._terrain_hit)
+        if pose is not None:
+            self.view_requested.emit(pose_view(pose))
+
+    def convert_animation(self) -> None:
+        """Turn the chosen animation into the other kind, in place."""
+        document, animation = self.host.document, self.selected_animation()
+        if document is None or animation is None:
+            return
+        self.host.execute(convert_command(document.map, animation, self._terrain_hit))
+
+    def named_camera_from_frame(self, frame: int) -> None:
+        """Save what the chosen animation's camera sees on a frame as a new named camera."""
+        document, animation = self.host.document, self.selected_animation()
+        if document is None or animation is None:
+            return
+        command, camera = named_camera_command(document.map, animation, frame, self._terrain_hit)
+        if command is None or camera is None:
+            self.host.show_status("The map has no named cameras to add to.")
+            return
+        self.host.execute(command)
+        self.host.show_status(f"Added the named camera {camera.name}.")
+
+    def key_from_named(self, index: int, frame: int) -> None:
+        """Key the chosen animation on a frame where a named camera looks from."""
+        document, animation = self.host.document, self.selected_animation()
+        cameras = self._cameras()
+        if document is None or animation is None or not 0 <= index < len(cameras):
+            return
+        self.host.execute(key_from_named_command(document.map, animation, frame, cameras[index]))
+
     def remove_animation(self) -> None:
         document, animation = self.host.document, self.selected_animation()
         if document is not None and animation is not None:
@@ -513,6 +609,7 @@ class CameraPanel(QWidget):
         self.frame_box.blockSignals(True)
         self.frame_box.setValue(frame)
         self.frame_box.blockSignals(False)
+        self.timeline.set_frame(frame)
         if not self._updating:
             self.show_frame()
 
@@ -547,17 +644,82 @@ class CameraPanel(QWidget):
                 return pose
         return view_pose(self.host.current_view())
 
-    def set_camera_key(self) -> None:
+    def set_camera_key(self, frame: int | None = None) -> None:
         animation = self.selected_animation()
+        frame = self.frame if frame is None else frame
         if animation is not None:
-            self.host.execute(set_camera_key(animation, self.frame, self._key_source(animation)))
+            self.host.execute(set_camera_key(animation, frame, self._key_source(animation)))
 
-    def set_look_key(self) -> None:
+    def set_look_key(self, frame: int | None = None) -> None:
         animation = self.selected_animation()
+        frame = self.frame if frame is None else frame
         if animation is not None and animation.animation_type == LOOK:
             pose = self._key_source(animation)
             point = pose.target if pose.target is not None else pose_view(pose).target
-            self.host.execute(set_look_at_key(animation, self.frame, point))
+            self.host.execute(set_look_at_key(animation, frame, point))
+
+    # The timeline.
+
+    def _terrain_hit(self, origin: Vec3, direction: Vec3) -> Vec3 | None:
+        """Where a ray first meets the map's terrain, for where a free camera points."""
+        document = self.host.document
+        grid = document.terrain if document is not None else None
+        return ray_hit(grid, origin, direction) if grid is not None else None
+
+    def _timeline_frame(self, frame: int) -> None:
+        self.frame_slider.setValue(frame)
+
+    def _timeline_chose(self, ref: KeyRef | None) -> None:
+        """A key chosen in the timeline, by its track and frame; None clears the choice."""
+        animation = self.selected_animation()
+        if ref is None or animation is None:
+            self.key_list.setCurrentRow(-1)
+            return
+        index = key_index(animation, ref)
+        if index is not None:
+            self.select_object((ref[0], index))
+
+    def _timeline_key_requested(self, kind: str, frame: int) -> None:
+        if kind == CAMERA_KEY:
+            self.set_camera_key(frame)
+        else:
+            self.set_look_key(frame)
+
+    def toggle_object(self, key: tuple[str, int] | None) -> None:
+        """Shift+click on a key in the view: add it to the selection, or take it out."""
+        ref = self._timeline_ref(key)
+        if ref is not None:
+            self.timeline.toggle(ref)
+
+    def _group(self, animation: CameraAnimation) -> frozenset[tuple[str, int]]:
+        """The timeline's selection as the view names its objects: track and index."""
+        group = set()
+        for ref in self.timeline.strip.selection:
+            index = key_index(animation, ref)
+            if index is not None:
+                group.add((ref[0], index))
+        return frozenset(group)
+
+    def _timeline_ref(self, key: tuple[str, int] | None) -> KeyRef | None:
+        """A camera object as the timeline names it: its track and frame."""
+        animation = self.selected_animation()
+        if animation is None or key is None or key[0] == NAMED_CAMERA:
+            return None
+        kind, index = key
+        track = camera_keys(animation) if kind == CAMERA_KEY else look_at_keys(animation)
+        return (kind, int(track[index].frame_index)) if 0 <= index < len(track) else None
+
+    def _chosen_row(self) -> int:
+        """The key list row to choose again after a rebuild: where the chosen key now stands, or
+        its old place when it is gone (an edit replaced it)."""
+        animation = self.selected_animation()
+        if animation is not None and self._chosen_object is not None and self._chosen is not None:
+            kind = self._chosen[0]
+            track = camera_keys(animation) if kind == CAMERA_KEY else look_at_keys(animation)
+            for index, key in enumerate(track):
+                if key is self._chosen_object:
+                    return self._object_row((kind, index))
+        return self._object_row(self._chosen)
 
     def _object_key(self, row: int) -> tuple[str, int] | None:
         """The camera object a row of the key list stands for. The list holds the camera keys
@@ -658,6 +820,15 @@ class CameraPanel(QWidget):
             )
         return self._paths
 
+    def _animation_ghosts(self, animation: CameraAnimation) -> list[camera_edit.Ghost]:
+        """The onion skin, when shown, kept until the animation or its spacing changes."""
+        if not self.onion_box.isChecked():
+            return []
+        every = self.onion_every.value()
+        if self._ghosts is None or self._ghosts[0] != every:
+            self._ghosts = (every, camera_edit.ghosts(animation, every))
+        return self._ghosts[1]
+
     def refresh_scene(self) -> None:
         """Send the camera objects again, as when the panel is shown."""
         self._send_scene()
@@ -699,11 +870,13 @@ class CameraPanel(QWidget):
                 animation=animation,
                 objects=camera_edit.objects(animation),
                 selected=self._object_key(self.key_list.currentRow()),
+                group=self._group(animation),
                 system=system,
                 motion=motion,
                 camera_path=camera_path if self.path_box.isChecked() else None,
                 look_at_path=look_at_path if self.look_path_box.isChecked() else None,
                 preview=evaluate(animation, self.frame) if preview else None,
+                ghosts=self._animation_ghosts(animation),
             )
         )
 
@@ -743,6 +916,10 @@ class CameraPanel(QWidget):
         if not self._updating:
             # What the view draws the handles on, kept for the next refresh to choose again.
             self._chosen = self._object_key(row)
+            self._chosen_object = chosen[2] if chosen is not None else None
+            # Not mid-rebuild: clearing the list passes through no row at all, which would
+            # collapse the timeline's selection to nothing.
+            self.timeline.set_primary(self._timeline_ref(self._object_key(row)))
         self._updating = True
         try:
             has_key = 0 <= row < len(rows)
@@ -796,6 +973,7 @@ class CameraPanel(QWidget):
     def _show_animation(self) -> None:
         animation = self.selected_animation()
         self._paths = None
+        self._ghosts = None
         self._updating = True
         try:
             for widget in (
@@ -806,11 +984,15 @@ class CameraPanel(QWidget):
                 self.frame_box,
                 self.play_button,
                 self.camera_key_button,
+                self.convert_button,
             ):
                 widget.setEnabled(animation is not None)
+            free = animation is not None and animation.animation_type == FREE
+            self.convert_button.setText("Convert to Look-at" if free else "Convert to Free")
             self.look_key_button.setEnabled(
                 animation is not None and animation.animation_type == LOOK
             )
+            self.timeline.set_animation(animation)
             if animation is None:
                 self.key_list.clear()
                 self.timer.stop()
@@ -825,7 +1007,7 @@ class CameraPanel(QWidget):
             for track_name, key in self._selected_keys():
                 method = "Linear" if key.interpolation_type == LINEAR else "Smooth"  # type: ignore[attr-defined]
                 self.key_list.addItem(f"{track_name} key at frame {key.frame_index} ({method})")  # type: ignore[attr-defined]
-            row = self._object_row(self._chosen)
+            row = self._chosen_row()
             self.key_list.setCurrentRow(row if row >= 0 else min(0, self.key_list.count() - 1))
         finally:
             self._updating = False

@@ -89,6 +89,10 @@ never leaves a partial `.apt` beside a stale `.const`.
   archives beneath `<dir>` when it is not a loose file - a loose file beside the `.apt`
   still wins. Needs the optional `[apt]` extra (`pip install "pysage-tools[apt]"`, pulls in pyBIG);
   the core stays stdlib-only.
+- **Character ids are positions.** `to-apt` gives each top-level character the slot of its place in
+  the file (character 0 is the movie). A character whose `id` disagrees - one appended out of order,
+  or a gap - would renumber it and everything after it, so `to-apt` refuses it with
+  `CharacterOrderError`. Append new characters in ascending id order.
 - **Merging characters between movies** (`merge.py`, `import-character`) is renumbering, not
   copying. Characters are an array and every reference is an index into it - a `placeobject`'s
   `character`, a button record's `character`, an `edittext`'s `font` - and two more namespaces hang
