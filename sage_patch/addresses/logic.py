@@ -5,6 +5,7 @@ from __future__ import annotations
 from .runtime import INI_NEXT_TOKEN_OR_NULL, NAME_KEY_FROM_CSTR
 
 __all__ = [
+    "MODEL_CONDITION_MODIFIER_LOGIC_ANCHORS",
     "CONTROL_BAR_EXECUTE_COMMAND_BUTTON",
     "CASTLE_COMMAND_SENDER",
     "CASTLE_COMMAND_SENDER_STOCK_RESUME",
@@ -1533,3 +1534,9 @@ __all__ += [
     "QUEUE_UNIT_CREATE_RESUME_BYTES",
     "QUEUE_UNIT_CREATE_TEMPLATE_EBP",
 ]
+
+#: Stock bytes for the ModelConditionModifierUpdate registration and its engine calls.
+MODEL_CONDITION_MODIFIER_LOGIC_ANCHORS: dict[int, bytes] = {
+    GAME_LOGIC_SCHEDULE_UPDATE: bytes.fromhex("a12c41de008b504003542408"),
+    STD_MAP_ITERATOR_INCREMENT: bytes.fromhex("558bec518b450883780c0074"),
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 __all__ = [
+    "MODEL_CONDITION_MODIFIER_PLAYER_ANCHORS",
     "SPECIAL_POWER_PALANTIR_ANCHORS",
     "SPECIAL_POWER_PALANTIR_CLIENT",
     "SPECIAL_POWER_PALANTIR_GLOBAL",
@@ -1189,3 +1190,9 @@ PLAYER_TUNNEL_TRACKER = 0x308
 TUNNEL_TRACKER_LIST = 0x08
 #: Zero-initialize a 0x90-byte UpgradeMaskType; thiscall, no arguments, returns this.
 UPGRADE_MASK_INIT = 0x005EA666
+
+#: Stock bytes for the ModelConditionModifierUpdate registration and its engine calls.
+MODEL_CONDITION_MODIFIER_PLAYER_ANCHORS: dict[int, bytes] = {
+    PLAYER_REMOVE_COMMAND_POINTS_FOR_OBJECT: bytes.fromhex("8b4424048b500483c16083ba"),
+    PLAYER_ADD_COMMAND_POINTS_FOR_OBJECT: bytes.fromhex("8b4424048b500483c16083ba"),
+}

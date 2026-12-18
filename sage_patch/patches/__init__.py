@@ -56,6 +56,10 @@ from sage_patch.patches.experimental.map_transition import (
     MapTransitionPatch,
     MapTransitionWorldbuilderPatch,
 )
+from sage_patch.patches.experimental.model_condition_modifier import ModelConditionModifierPatch
+from sage_patch.patches.experimental.model_condition_modifier_wb import (
+    ModelConditionModifierWorldbuilderPatch,
+)
 from sage_patch.patches.experimental.second_resource import SecondResourcePatch
 from sage_patch.patches.experimental.smart_rally import SmartRallyPatch
 from sage_patch.patches.experimental.special_power_music import SpecialPowerMusicPatch
@@ -198,6 +202,8 @@ __all__ = [
     "LivingWorldOverridePatch",
     "MaintenanceCostPatch",
     "MapListSymbolsPatch",
+    "ModelConditionModifierPatch",
+    "ModelConditionModifierWorldbuilderPatch",
     "MountHealthRatioPatch",
     "MountSwapEjectPatch",
     "MultiContainPatch",
