@@ -3,6 +3,12 @@
 from __future__ import annotations
 
 __all__ = [
+    "CXX_THROW_EXCEPTION",
+    "INI_ERROR_TYPE",
+    "INI_FORMAT_ERROR",
+    "INI_PARSE_MODEL_CONDITIONS",
+    "MODEL_CONDITION_MODIFIER_RUNTIME_ANCHORS",
+    "OPERATOR_DELETE",
     "GET_MODULE_HANDLE_A_IAT",
     "OBJECT_FILTER_STORE",
     "OBJECT_FILTER_STORE_ATEXIT_PUSH",
@@ -219,6 +225,8 @@ COMMAND_LINE_SKIRMISH_SETUP = 0x0063CB7B
 COMMAND_LINE_SKIRMISH_SETUP_BYTES = bytes.fromhex("6a028bcfe861460d00")
 COMMAND_LINE_SKIRMISH_SETUP_RESUME = 0x0063CB84
 OPERATOR_NEW = 0x0042F6E0
+#: The scalar operator delete paired with the engine's allocation thunk.
+OPERATOR_DELETE = 0x0042F6A0
 #: The Windows-name builder of the startup hardware report: `__thiscall` on a five-dword record,
 #: `(platform, major, minor, build)`. It writes the name pointer to `[ecx]` and "UNKNOWN" to
 #: `[ecx+4]`. On NT it knows major 4 ("WINNT") and major 5 ("WIN2K", "WINXP", "WINXX"); for any
@@ -288,6 +296,8 @@ NAME_KEY_FROM_STRING = 0x0049F474
 # forms as `store + offset`, which is what lets a `Bool` live in a struct's padding byte.
 FIELD_PARSE_STRIDE = 16
 INI_PARSE_BOOL = 0x0042E558
+#: The 19-word ModelConditionFlags parser used by ModifierList.ModelCondition.
+INI_PARSE_MODEL_CONDITIONS = 0x004B8C21
 # `INI::parseReal`, the parser every `Real` field names: it scans one token, converts it and
 # does `fstp dword [store]`, a single 4-byte float store through the same `store + offset`
 # pointer - so a new `Real` field needs an aligned 4-byte slot and nothing else.
@@ -310,6 +320,10 @@ FLOAT_TWO_PERCENT = 0x00BDC320  # 0.02f - the per-object slope past the end of t
 #: `ret 4`. The pair the stock `ResourceModifierValues` parser (`0x005FD599`) loops over, and
 #: the only engine help a variable-length `Int` list parser needs.
 INI_NEXT_TOKEN_OR_NULL = 0x0042DBF5
+#: The engine's formatted INI error and C++ exception entry points.
+INI_FORMAT_ERROR = 0x0042F3C1
+CXX_THROW_EXCEPTION = 0x00A3CE04
+INI_ERROR_TYPE = 0x00D17000
 INI_SCAN_INT = 0x0042E9D7
 #: `INI::parseUnsignedShort`, the stock `UInt16` field parser: cdecl, same four arguments as
 #: `INI_PARSE_INT`, but it range-checks `0..0xFFFF` and stores a **word** through `store`. That
@@ -637,3 +651,18 @@ OBJECT_FILTER_STORE_ATEXIT_PUSH_BYTES = bytes.fromhex("683fd5bc00")
 OBJECT_FILTER_STORE_EXIT = 0x00BCD53F
 OBJECT_FILTER_STORE_EXIT_BYTES = bytes.fromhex("b9b078de00e9265db9ff")
 OBJECT_FILTER_STORE_DTOR = 0x0076326F
+
+#: Stock bytes for the ModelConditionModifierUpdate registration and its engine calls.
+MODEL_CONDITION_MODIFIER_RUNTIME_ANCHORS: dict[int, bytes] = {
+    ASCII_STRING_CTOR: bytes.fromhex("8b54240485d2568bf1c70600"),
+    ASCII_STRING_DTOR: bytes.fromhex("6aff68f80eb70064a1000000"),
+    OPERATOR_NEW: bytes.fromhex("8b4424046a006a0150ff1544"),
+    OPERATOR_DELETE: bytes.fromhex("8b44240485c0740c6a0150ff"),
+    INI_NEXT_TOKEN_OR_NULL: bytes.fromhex("b8420bb700e8f1f26000538b"),
+    INI_FORMAT_ERROR: bytes.fromhex("558bec8b450c568b75088326"),
+    CXX_THROW_EXCEPTION: bytes.fromhex("ff25e006bd00ff25dc06bd00"),
+    INI_PARSE_MODEL_CONDITIONS: bytes.fromhex("8b4c240c6a00ff742408e807"),
+    INI_PARSE_UPGRADE_MASK: bytes.fromhex("b86375b800e8e3d83c0083ec"),
+    INI_PARSE_BOOL: bytes.fromhex("8b4c24046a00e83cf7ffff8b"),
+    NAME_KEY_FROM_CSTR: bytes.fromhex("b847a8b700e8fa464f0083ec"),
+}

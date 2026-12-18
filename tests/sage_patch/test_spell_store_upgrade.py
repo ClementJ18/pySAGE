@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import faulthandler
 import itertools
 import struct
 
@@ -13,6 +14,7 @@ from sage_patch.addresses import (
     AUTO_DEPOSIT_SCALE_BYTES,
     COMMAND_SET_STORE_FIND_COMMAND_SET,
     COMMAND_SET_STORE_GET_PURCHASE_SCIENCE_COMMAND_SET,
+    NAME_KEY_FROM_STRING,
     PLAYER_COMPLETED_UPGRADE_MASK,
     PLAYER_PLAYER_TEMPLATE,
     PLAYER_TEMPLATE_BLOCK_KEY,
@@ -20,10 +22,12 @@ from sage_patch.addresses import (
     PLAYER_TEMPLATE_FIELD_TABLE,
     PLAYER_TEMPLATE_FIELD_TABLE_REF_OPCODES,
     PLAYER_TEMPLATE_FIELD_TABLE_REFS,
+    PLAYER_TEMPLATE_NAME_KEY,
     PLAYER_TEMPLATE_PURCHASE_SCIENCE_COMMAND_SET,
     PLAYER_TEMPLATE_PURCHASE_SCIENCE_COMMAND_SET_MP,
     SPELL_STORE_COMMAND_SET_CALL,
     SPELL_STORE_COMMAND_SET_CALL_BYTES,
+    THE_NAME_KEY_GENERATOR,
     THE_UPGRADE_CENTER,
     UPGRADE_TEMPLATE_INDEX,
 )
@@ -161,7 +165,7 @@ class TestFieldTable:
         _section, _off, _code, asm = _layout(patched)
         assert table[-1][1] == asm.label_va("parse")
 
-    def test_ini_surface_models_the_two_names(self) -> None:
+    def test_ini_surface_models_the_three_names(self) -> None:
         (field,) = SpellStoreUpgradePatch().ini_surface().fields
         assert (field.block, field.name, field.type) == (
             "PlayerTemplate",
@@ -178,14 +182,17 @@ class TestCave:
         _section, _code_off, code, _layout_asm = _layout(patched)
         assert sum(i.size for i in insns) == len(code)
 
-    def test_parser_reads_two_names_and_assigns_refcounted_strings(self, patched: bytes) -> None:
+    def test_parser_reads_template_upgrade_and_commandset(self, patched: bytes) -> None:
         insns, asm = _disassembly(patched)
         parser = asm.label_va("parse")
         selector = asm.label_va("selector")
         body = [i for i in insns if parser <= i.address < selector]
         calls = _direct_targets(body, "call")
-        assert calls.count(INI_NEXT_ASCII_STRING) == 2
+        assert calls.count(INI_NEXT_ASCII_STRING) == 3
         assert calls.count(ASCII_STRING_ASSIGN) == 2
+        assert calls.count(NAME_KEY_FROM_STRING) == 1
+        text = [f"{i.mnemonic} {i.op_str}" for i in body]
+        assert any(f"[{THE_NAME_KEY_GENERATOR:#x}]" in row for row in text)
         assert ssu._FIND_UPGRADE not in calls  # noqa: SLF001  (resolution waits for runtime)
 
     def test_selector_uses_every_confirmed_layout(self, patched: bytes) -> None:
@@ -194,6 +201,7 @@ class TestCave:
         body = [i for i in insns if i.address >= selector]
         text = [f"{i.mnemonic} {i.op_str}" for i in body]
         assert any(f"[esi + {PLAYER_PLAYER_TEMPLATE:#x}]" in row for row in text)
+        assert any(f"[edx + {PLAYER_TEMPLATE_NAME_KEY:#x}]" in row for row in text)
         assert any(f"[eax + {UPGRADE_TEMPLATE_INDEX:#x}]" in row for row in text)
         assert any(f"+ {PLAYER_COMPLETED_UPGRADE_MASK:#x}]" in row for row in text)
         assert any(f"[{THE_UPGRADE_CENTER:#x}]" in row for row in text)
@@ -216,6 +224,108 @@ class TestCave:
         assert bytes(patched[rows : rows + ssu.MAPPINGS * ssu.MAPPING_STRIDE]) == bytes(
             ssu.MAPPINGS * ssu.MAPPING_STRIDE
         )
+
+
+def _run_selector(
+    patched: bytes, row_keys: tuple[int, ...], player_key: int
+) -> tuple[int, list[int]]:
+    unicorn = pytest.importorskip("unicorn")
+    from unicorn import x86_const as x86  # noqa: PLC0415
+
+    uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_32)
+    section_va, section_off, vsize = find_section(patched, ssu.SECTION_NAME)
+
+    def map_for(address: int, size: int = 1) -> None:
+        start = address & ~0xFFF
+        end = (address + size + 0xFFF) & ~0xFFF
+        uc.mem_map(start, end - start)
+
+    # Unicorn handles a first-chance access violation while reserving its first Windows
+    # mapping.  Temporarily silence faulthandler so a successful test is not reported as a
+    # fatal Python exception.
+    was_enabled = faulthandler.is_enabled()
+    faulthandler.disable()
+    try:
+        map_for(0x1000000)
+        map_for(section_va, vsize)
+        map_for(ssu._FIND_UPGRADE)  # noqa: SLF001
+        map_for(COMMAND_SET_STORE_FIND_COMMAND_SET)
+        map_for(COMMAND_SET_STORE_GET_PURCHASE_SCIENCE_COMMAND_SET)
+        map_for(THE_UPGRADE_CENTER, 4)
+        map_for(0x2000000, 0x10000)
+        map_for(0x3000000, 0x10000)
+    finally:
+        if was_enabled:
+            faulthandler.enable()
+    uc.mem_write(section_va, patched[section_off : section_off + vsize])
+
+    player, template, upgrade, store = 0x2000000, 0x2002000, 0x2004000, 0x2006000
+    stack, stop = 0x300F000, 0x1000000
+
+    def put(address: int, value: int) -> None:
+        uc.mem_write(address, struct.pack("<I", value & 0xFFFFFFFF))
+
+    def get(address: int) -> int:
+        return struct.unpack("<I", uc.mem_read(address, 4))[0]
+
+    put(player + PLAYER_PLAYER_TEMPLATE, template)
+    put(template + PLAYER_TEMPLATE_NAME_KEY, player_key)
+    put(upgrade + UPGRADE_TEMPLATE_INDEX, 149)
+    put(player + PLAYER_COMPLETED_UPGRADE_MASK + (149 // 32) * 4, 1 << (149 & 31))
+    put(THE_UPGRADE_CENTER, 0x12345678)
+    put(section_va + ssu._COUNT_OFF, len(row_keys))  # noqa: SLF001
+    rows = section_va + ssu._MAPPINGS_OFF  # noqa: SLF001
+    for index, key in enumerate(row_keys):
+        uc.mem_write(rows + index * ssu.MAPPING_STRIDE, struct.pack("<III", key, 1, 1))
+
+    put(stack, stop)
+    put(stack + 4, player)
+    uc.reg_write(x86.UC_X86_REG_ESP, stack)
+    uc.reg_write(x86.UC_X86_REG_ECX, store)
+    looked_up: list[int] = []
+
+    def finish(cleanup: int, value: int) -> None:
+        esp = uc.reg_read(x86.UC_X86_REG_ESP)
+        uc.reg_write(x86.UC_X86_REG_EAX, value)
+        uc.reg_write(x86.UC_X86_REG_ESP, esp + 4 + cleanup)
+        uc.reg_write(x86.UC_X86_REG_EIP, get(esp))
+
+    def hook(_uc, address, _size, _user) -> None:
+        if address == stop:
+            uc.emu_stop()
+        elif address == ssu._FIND_UPGRADE:  # noqa: SLF001
+            esp = uc.reg_read(x86.UC_X86_REG_ESP)
+            looked_up.append(get(esp + 4))
+            finish(4, upgrade)
+        elif address == COMMAND_SET_STORE_FIND_COMMAND_SET:
+            assert uc.reg_read(x86.UC_X86_REG_ECX) == store
+            esp = uc.reg_read(x86.UC_X86_REG_ESP)
+            command_arg = get(esp + 4)
+            row = (command_arg - rows - 8) // ssu.MAPPING_STRIDE
+            finish(4, 0xCAFE0000 + row)
+        elif address == COMMAND_SET_STORE_GET_PURCHASE_SCIENCE_COMMAND_SET:
+            assert uc.reg_read(x86.UC_X86_REG_ECX) == store
+            finish(4, 0xDEAD0000)
+
+    uc.hook_add(unicorn.UC_HOOK_CODE, hook)
+    _section, _code_off, _code, asm = _layout(patched)
+    uc.emu_start(asm.label_va("selector"), stop + 1, count=1000)
+    assert uc.reg_read(x86.UC_X86_REG_EIP) == stop
+    return uc.reg_read(x86.UC_X86_REG_EAX), looked_up
+
+
+class TestSelectorScope:
+    def test_only_current_player_template_participates(self, patched: bytes) -> None:
+        result, lookups = _run_selector(patched, (0x1111, 0x2222), 0x2222)
+        section_va, _off, _size = find_section(patched, ssu.SECTION_NAME)
+        rows = section_va + ssu._MAPPINGS_OFF  # noqa: SLF001
+        assert result == 0xCAFE0001
+        assert lookups == [rows + ssu.MAPPING_STRIDE + 4]
+
+    def test_foreign_only_mapping_falls_back_without_upgrade_lookup(self, patched: bytes) -> None:
+        result, lookups = _run_selector(patched, (0x1111,), 0x2222)
+        assert result == 0xDEAD0000
+        assert lookups == []
 
 
 class TestHook:

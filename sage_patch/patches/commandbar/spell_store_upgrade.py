@@ -1,11 +1,11 @@
 """Select the spell-store `CommandSet` from the player's completed upgrades:
-`PurchaseScienceCommandSetUpgrade = <Upgrade> <CommandSet>` on a `PlayerTemplate`, repeatable.
+`PurchaseScienceCommandSetUpgrade = <PlayerTemplate> <Upgrade> <CommandSet>`, repeatable.
 
 Only the five-byte call at `0x00822ACF` in `AptSpellStore::initializeSpellSlots` is redirected,
 since the shared selector (`0x0071F933`) has other callers. Mappings are kept by name in a fixed
 cave table (`MAPPINGS` rows; extra lines are dropped) and resolved after all INI has loaded; the
-first completed upgrade in declaration order wins, a repeated upgrade replaces its entry, and stock
-selection is the fallback.
+first completed upgrade for the current template in declaration order wins, a repeated
+template/upgrade pair replaces its entry, and stock selection is the fallback.
 
 Derivation: `../docs/spell-store-upgrade.md`.
 """
@@ -19,15 +19,18 @@ from sage_ini.engine import Engine, FieldDelta
 from ...addresses import (
     COMMAND_SET_STORE_FIND_COMMAND_SET,
     COMMAND_SET_STORE_GET_PURCHASE_SCIENCE_COMMAND_SET,
+    NAME_KEY_FROM_STRING,
     PLAYER_COMPLETED_UPGRADE_MASK,
     PLAYER_COMPLETED_UPGRADE_MASK_WORDS,
     PLAYER_PLAYER_TEMPLATE,
     PLAYER_TEMPLATE_FIELD_TABLE_REF_OPCODES,
     PLAYER_TEMPLATE_FIELD_TABLE_REFS,
+    PLAYER_TEMPLATE_NAME_KEY,
     PLAYER_TEMPLATE_PURCHASE_SCIENCE_COMMAND_SET,
     PLAYER_TEMPLATE_PURCHASE_SCIENCE_COMMAND_SET_MP,
     SPELL_STORE_COMMAND_SET_CALL,
     SPELL_STORE_COMMAND_SET_CALL_BYTES,
+    THE_NAME_KEY_GENERATOR,
     THE_UPGRADE_CENTER,
     UPGRADE_TEMPLATE_INDEX,
 )
@@ -59,10 +62,12 @@ _CHARACTERISTICS = 0x20 | 0x40 | 0x20000000 | 0x40000000 | 0x80000000
 
 FIELD_NAME = "PurchaseScienceCommandSetUpgrade"
 
-# Each row is `{ AsciiString upgrade; AsciiString commandSet; }`. Both are one pointer into the
-# engine's ref-counted buffer, so assignment and replacement need no patch-owned allocator.
+# Each row is `{ NameKeyType playerTemplate; AsciiString upgrade; AsciiString commandSet; }`.
+# The two strings are pointers into the engine's ref-counted buffer, so assignment and replacement
+# need no patch-owned allocator. The explicit template name is interned while parsing; unlike the
+# transient PlayerTemplate parse instance, its NameKey is stable after the template is copied.
 MAPPINGS = 128
-MAPPING_STRIDE = 8
+MAPPING_STRIDE = 12
 
 _COUNT_OFF = 0x00
 _MAPPINGS_OFF = 0x10
@@ -108,19 +113,21 @@ def _table_bytes(table_va: int, entries: tuple[Entry, ...], parse_va: int) -> by
 
 
 def _emit_parse(a: Asm, count_va: int, mappings_va: int) -> None:
-    """Parse one `Upgrade CommandSet` pair into the external mapping table.
+    """Parse one `PlayerTemplate Upgrade CommandSet` tuple into the external mapping table.
 
     Field callbacks are cdecl `(INI *, void *instance, void *store, const void *userData)`.
-    `instance` is a transient `PlayerTemplate` during two of the three parse paths, so this routine
-    deliberately ignores both template arguments. Upgrade names are global and sufficient keys.
+    `instance` is a transient `PlayerTemplate` during two of the three parse paths, so ownership
+    is explicit in the value rather than inferred from either template argument.
     """
     a.label("parse")
     a.emit(0x55)  # push ebp
     a.emit(b"\x8b\xec")  # mov ebp, esp
-    a.emit(b"\x83\xec\x08")  # sub esp, 8             ; two AsciiString locals
+    a.emit(b"\x83\xec\x10")  # sub esp, 16            ; three strings and one NameKey
     a.emit(0x53, 0x56, 0x57)  # push ebx / push esi / push edi
-    a.emit(b"\x83\x65\xfc\x00")  # and dword [ebp-4], 0   ; upgrade name
-    a.emit(b"\x83\x65\xf8\x00")  # and dword [ebp-8], 0   ; CommandSet name
+    a.emit(b"\x83\x65\xfc\x00")  # and dword [ebp-4], 0   ; PlayerTemplate name
+    a.emit(b"\x83\x65\xf8\x00")  # and dword [ebp-8], 0   ; upgrade name
+    a.emit(b"\x83\x65\xf4\x00")  # and dword [ebp-12], 0  ; CommandSet name
+    a.emit(b"\x83\x65\xf0\x00")  # and dword [ebp-16], 0  ; PlayerTemplate NameKey
 
     a.emit(b"\x8d\x45\xfc")  # lea eax, [ebp-4]
     a.emit(0x50)  # push eax
@@ -130,6 +137,11 @@ def _emit_parse(a: Asm, count_va: int, mappings_va: int) -> None:
     a.call_absolute(ASCII_STRING_IS_EMPTY)
     a.emit(b"\x84\xc0")  # test al, al
     a.jcc(JNE, "parse_done")
+    a.emit(b"\x8d\x45\xfc")  # lea eax, [ebp-4]
+    a.emit(0x50)  # push eax
+    a.emit(b"\x8b\x0d", u32(THE_NAME_KEY_GENERATOR))  # mov ecx, [TheNameKeyGenerator]
+    a.call_absolute(NAME_KEY_FROM_STRING)
+    a.emit(b"\x89\x45\xf0")  # mov [ebp-16], eax
 
     a.emit(b"\x8d\x45\xf8")  # lea eax, [ebp-8]
     a.emit(0x50)  # push eax
@@ -140,20 +152,34 @@ def _emit_parse(a: Asm, count_va: int, mappings_va: int) -> None:
     a.emit(b"\x84\xc0")  # test al, al
     a.jcc(JNE, "parse_done")
 
-    # Find an existing row with the same upgrade name. Re-declaration changes the CommandSet but
-    # keeps priority, which gives map.ini a deterministic last-value-wins override.
+    a.emit(b"\x8d\x45\xf4")  # lea eax, [ebp-12]
+    a.emit(0x50)  # push eax
+    a.emit(b"\x8b\x4d\x08")  # mov ecx, [ebp+8]
+    a.call_absolute(INI_NEXT_ASCII_STRING)
+    a.emit(b"\x8d\x4d\xf4")  # lea ecx, [ebp-12]
+    a.call_absolute(ASCII_STRING_IS_EMPTY)
+    a.emit(b"\x84\xc0")  # test al, al
+    a.jcc(JNE, "parse_done")
+
+    # Find an existing row with the same template and upgrade. Re-declaration changes the
+    # CommandSet but keeps priority, which gives map.ini a deterministic last-value-wins override.
     a.emit(b"\x8b\x35", u32(count_va))  # mov esi, [count]
     a.emit(b"\x31\xdb")  # xor ebx, ebx           ; row index
     a.label("parse_find")
     a.emit(b"\x3b\xde")  # cmp ebx, esi
     a.jcc(JAE, "parse_add")
-    a.emit(b"\x8d\x3c\xdd", u32(mappings_va))  # lea edi, [mappings+ebx*8]
-    a.emit(b"\x8d\x45\xfc")  # lea eax, [ebp-4]
+    a.emit(b"\x8d\x3c\x5b")  # lea edi, [ebx+ebx*2]
+    a.emit(b"\x8d\x3c\xbd", u32(mappings_va))  # lea edi, [mappings+edi*4]
+    a.emit(b"\x8b\x45\xf0")  # mov eax, [ebp-16]
+    a.emit(b"\x39\x07")  # cmp [edi], eax
+    a.jcc(JNE, "parse_next")
+    a.emit(b"\x8d\x45\xf8")  # lea eax, [ebp-8]       ; &upgrade local
     a.emit(0x50)  # push eax
-    a.emit(b"\x8b\xcf")  # mov ecx, edi
+    a.emit(b"\x8d\x4f\x04")  # lea ecx, [edi+4]
     a.call_absolute(_ASCII_STRING_COMPARE)
     a.emit(b"\x85\xc0")  # test eax, eax
     a.jcc(JE, "parse_store")
+    a.label("parse_next")
     a.emit(0x43)  # inc ebx
     a.jmp("parse_find")
 
@@ -161,16 +187,18 @@ def _emit_parse(a: Asm, count_va: int, mappings_va: int) -> None:
     a.emit(b"\x81\xfe", u32(MAPPINGS))  # cmp esi, MAPPINGS
     a.jcc(JAE, "parse_done")
     a.emit(b"\x8b\xde")  # mov ebx, esi
-    a.emit(b"\x8d\x3c\xdd", u32(mappings_va))  # lea edi, [mappings+ebx*8]
+    a.emit(b"\x8d\x3c\x5b")  # lea edi, [ebx+ebx*2]
+    a.emit(b"\x8d\x3c\xbd", u32(mappings_va))  # lea edi, [mappings+edi*4]
 
     a.label("parse_store")
-    a.emit(b"\x8d\x45\xfc")  # lea eax, [ebp-4]
-    a.emit(0x50)  # push eax
-    a.emit(b"\x8b\xcf")  # mov ecx, edi
-    a.call_absolute(ASCII_STRING_ASSIGN)
+    a.emit(b"\x8b\x45\xf0\x89\x07")  # mov eax,[ebp-16] / mov [edi],eax
     a.emit(b"\x8d\x45\xf8")  # lea eax, [ebp-8]
     a.emit(0x50)  # push eax
     a.emit(b"\x8d\x4f\x04")  # lea ecx, [edi+4]
+    a.call_absolute(ASCII_STRING_ASSIGN)
+    a.emit(b"\x8d\x45\xf4")  # lea eax, [ebp-12]
+    a.emit(0x50)  # push eax
+    a.emit(b"\x8d\x4f\x08")  # lea ecx, [edi+8]
     a.call_absolute(ASCII_STRING_ASSIGN)
     a.emit(b"\x3b\xde")  # cmp ebx, esi
     a.jcc(JNE, "parse_done")  # an existing row does not grow the table
@@ -178,6 +206,8 @@ def _emit_parse(a: Asm, count_va: int, mappings_va: int) -> None:
     a.emit(b"\x89\x35", u32(count_va))  # mov [count], esi
 
     a.label("parse_done")
+    a.emit(b"\x8d\x4d\xf4")  # lea ecx, [ebp-12]
+    a.call_absolute(ASCII_STRING_DTOR)
     a.emit(b"\x8d\x4d\xf8")  # lea ecx, [ebp-8]
     a.call_absolute(ASCII_STRING_DTOR)
     a.emit(b"\x8d\x4d\xfc")  # lea ecx, [ebp-4]
@@ -210,11 +240,16 @@ def _emit_selector(a: Asm, count_va: int, mappings_va: int) -> None:
     a.label("selector_next")
     a.emit(b"\x3b\x3d", u32(count_va))  # cmp edi, [count]
     a.jcc(JAE, "selector_fallback")
+    a.emit(b"\x8d\x04\x7f")  # lea eax, [edi+edi*2]
+    a.emit(b"\x8d\x04\x85", u32(mappings_va))  # lea eax, [mappings+eax*4]
+    a.emit(b"\x8b\x56", bytes([PLAYER_PLAYER_TEMPLATE]))  # mov edx, [esi+0x34]
+    a.emit(b"\x8b\x52", bytes([PLAYER_TEMPLATE_NAME_KEY]))  # mov edx, [edx+0x10]
+    a.emit(b"\x39\x10")  # cmp [eax], edx
+    a.jcc(JNE, "selector_advance")
     a.emit(b"\x8b\x0d", u32(THE_UPGRADE_CENTER))  # mov ecx, [TheUpgradeCenter]
     a.emit(b"\x85\xc9")  # test ecx, ecx
     a.jcc(JE, "selector_fallback")
-    a.emit(b"\x8d\x04\xfd", u32(mappings_va))  # lea eax, [mappings+edi*8]
-    a.emit(0x50)  # push eax                 ; &row->upgrade
+    a.emit(b"\x83\xc0\x04\x50")  # add eax,4 / push eax   ; &row->upgrade
     a.call_absolute(_FIND_UPGRADE)
     a.emit(b"\x85\xc0")  # test eax, eax
     a.jcc(JE, "selector_advance")
@@ -228,7 +263,8 @@ def _emit_selector(a: Asm, count_va: int, mappings_va: int) -> None:
         b"\x0f\xa3\x94\x86", u32(PLAYER_COMPLETED_UPGRADE_MASK)
     )  # bt dword [esi+eax*4+0x14c], edx
     a.jcc(JAE, "selector_advance")  # jnc
-    a.emit(b"\x8d\x04\xfd", u32(mappings_va + 4))  # lea eax, [row->commandSet]
+    a.emit(b"\x8d\x04\x7f")  # lea eax, [edi+edi*2]
+    a.emit(b"\x8d\x04\x85", u32(mappings_va + 8))  # lea eax, [row->commandSet]
     a.emit(0x50)  # push eax
     a.emit(b"\x8b\xcb")  # mov ecx, ebx
     a.call_absolute(COMMAND_SET_STORE_FIND_COMMAND_SET)
@@ -259,7 +295,8 @@ class SpellStoreUpgradePatch(Patch):
     experimental = False
     description = (
         "Select the SpellStore CommandSet from the current player's completed upgrades through "
-        "repeatable PlayerTemplate PurchaseScienceCommandSetUpgrade = Upgrade CommandSet pairs; "
+        "repeatable PlayerTemplate PurchaseScienceCommandSetUpgrade = PlayerTemplate Upgrade "
+        "CommandSet tuples; "
         "the first active mapping wins and stock PurchaseScienceCommandSet selection is fallback"
     )
 
@@ -360,7 +397,7 @@ class SpellStoreUpgradePatch(Patch):
         return out
 
     def ini_surface(self) -> Engine:
-        # The engine consumes exactly two names. `Opaque[]` models that token pair without
+        # The engine consumes exactly three names. `Opaque[]` models that tuple without
         # pretending the existing type grammar has a heterogeneous Upgrade/CommandSet tuple.
         return Engine(
             fields=(FieldDelta("PlayerTemplate", FIELD_NAME, "Opaque[]", None, patch=self.name),)

@@ -126,6 +126,10 @@ from sage_patch.patches.experimental.map_transition import (
     MapTransitionPatch,
     MapTransitionWorldbuilderPatch,
 )
+from sage_patch.patches.experimental.model_condition_modifier import ModelConditionModifierPatch
+from sage_patch.patches.experimental.model_condition_modifier_wb import (
+    ModelConditionModifierWorldbuilderPatch,
+)
 from sage_patch.patches.experimental.observer_all_commands import ObserverAllCommandsPatch
 from sage_patch.patches.experimental.ranged_stand_off import RangedStandOffPatch
 from sage_patch.patches.experimental.second_resource import SecondResourcePatch
@@ -404,6 +408,8 @@ _REGISTERED: tuple[type[Patch], ...] = (
     ObjectImageUpgradePatch,
     ObjectImageUpgradeWorldbuilderPatch,
     ObjectivesScreenPatch,
+    ModelConditionModifierPatch,
+    ModelConditionModifierWorldbuilderPatch,
     ObserverAllCommandsPatch,
     ObserverCommandRangePatch,
     ObserverSwitchPatch,

@@ -5,30 +5,41 @@ Engine build `2.01.2614.37001`. Addresses are VAs (ImageBase `0x400000`). Implem
 
 ## INI surface
 
-Add one or more mappings to any `PlayerTemplate` block:
+Add one or more mappings to a `PlayerTemplate` block. Each mapping explicitly names the template
+whose players may use it:
 
 ```ini
 PlayerTemplate FactionGondor
-    PurchaseScienceCommandSetUpgrade = Upgrade_SubFactionA GondorSpellStore_SubFactionA
-    PurchaseScienceCommandSetUpgrade = Upgrade_SubFactionB GondorSpellStore_SubFactionB
+    PurchaseScienceCommandSetUpgrade = FactionGondor Upgrade_SubFactionA GondorSpellStore_SubFactionA
+    PurchaseScienceCommandSetUpgrade = FactionGondor Upgrade_SubFactionB GondorSpellStore_SubFactionB
 End
 ```
 
-Each value is exactly two names: `Upgrade CommandSet`. The field may repeat. Mappings are global
-because upgrade names are global; placing them on `PlayerTemplate` makes them live beside the two
-stock purchase-science fields without relying on the template pointer seen during parsing.
+Each value is exactly three names: `PlayerTemplate Upgrade CommandSet`. The field may repeat. The
+template must be named explicitly because the `PlayerTemplate` object handed to a field parser is
+temporary on two load paths and does not receive its stable name key until after its fields have
+been parsed. The explicit name is converted to that same stable key at parse time. The containing
+block does not add a second ownership rule; only the explicit first value controls which players
+may use a mapping, so the entries may still be collected in one convenient PlayerTemplate block.
+
+The old two-name form is deliberately no longer accepted: its first token would be interpreted as
+a PlayerTemplate and its incomplete row is consumed and ignored. This removes the former global
+mapping semantics, under which upgrades inherited from another faction could select a foreign and
+unusable SpellStore.
 
 Selection is deterministic:
 
 1. mappings are tested in declaration order;
-2. the first mapping whose upgrade is complete and whose CommandSet exists wins;
-3. declaring the same upgrade again replaces its CommandSet without changing its priority;
-4. no match, an unknown upgrade, an out-of-range index, or an unknown CommandSet falls through to
+2. mappings for a different current PlayerTemplate are skipped;
+3. the first remaining mapping whose upgrade is complete and whose CommandSet exists wins;
+4. declaring the same PlayerTemplate/upgrade pair again replaces its CommandSet without changing
+   its priority;
+5. no match, an unknown template/upgrade, an out-of-range index, or an unknown CommandSet falls through to
    stock `PurchaseScienceCommandSet` / `PurchaseScienceCommandSetMP` selection.
 
-The table holds 128 distinct upgrades. A line beyond that limit is consumed and ignored. The
-SpellStore must be closed and opened to re-run `initializeSpellSlots`; no observer or cached player
-state is installed.
+The table holds 128 distinct PlayerTemplate/upgrade mappings. A line beyond that limit is consumed
+and ignored. The SpellStore must be closed and opened to re-run `initializeSpellSlots`; no observer
+or cached player state is installed.
 
 ## Hook scope
 
@@ -50,11 +61,13 @@ ABI: thiscall receiver in `ecx`, one callee-cleaned argument, `CommandSet *` in 
 
 ## Runtime path
 
-The parser stores two ref-counted `AsciiString`s per row. It does not resolve the upgrade while INI
+The parser stores the template's `NameKeyType` and two ref-counted `AsciiString`s per row. It does
+not resolve the upgrade while INI
 files are loading, because the upgrade definition may not have loaded yet. At SpellStore open:
 
 ```text
 mapping.upgrade name
+    -> require mapping.playerTemplate == Player.playerTemplate.nameKey (+0x10)
     -> TheUpgradeCenter::findUpgrade (0x0066F5E5)
     -> UpgradeTemplate::upgradeIndex (+0x38)
     -> reject index >= 36 * 32
@@ -79,16 +92,19 @@ and therefore remains the single source of stock behaviour.
 | `PlayerTemplate` purchase fields `+0x138/+0x13C` | **CONFIRMED** | verified from the live `PlayerTemplate` field table before patching |
 | `0x0071F933` purchase-science selector ABI | **HIGH** | original call plus successful prototype/fallback convention |
 | `0x0071EFA2` CommandSet lookup ABI | **HIGH** | reused by existing pySAGE patches and the successful prototype |
-| generic repeated-field parser and 128-row table | **HIGH** | apply/verify and synthetic disassembly tests; not yet played |
+| explicit-template parser, selector and 128-row table | **HIGH** | exact-image apply/verify, disassembly and emulated selector tests; the new scope is not yet played |
 | upgrade classification (`PLAYER_UPGRADE` vs `OBJECT_UPGRADE`) | **OPEN** | no type offset is known; an object-only upgrade simply has no completed bit in this player mask |
 
 The hardcoded index-149 prototype has been observed switching the SpellStore in play.
-The Patch has been tested ingame as well. For now tested and confirmed:
+The earlier two-value version of the patch has been tested in game. Its core SpellStore behaviour
+was confirmed as follows; the new explicit PlayerTemplate scoping has emulator and binary coverage
+but still needs an in-game inheritance test:
 - Switching the CommandSet upon researching the referenced Player-Upgrade
 - Non-Existing Upgrades/CommandSets are ignored (no crash)
 - At least 3 PurchaseScienceCommandSetUpgrade Parameters are possible
 - The SpellStore CommandSet can be changed repeatedly upon researching new Player-Upgrades
-- Multiple Entries with differing CommandSets, but same Trigger-Upgrade will result in the last declared being used
+- Multiple entries with the same explicit PlayerTemplate and trigger upgrade but differing
+  CommandSets result in the last declared CommandSet being used
 - Several identical Entries are possible
 - The UI updates the Cost of the Sciences to the new ones accordingly
 - Tested with CommandPointUpkeep Patch, as well as several other patches
