@@ -77,6 +77,13 @@ Both converters raise `AptError` (carrying the offending path and reason) on fai
 `xml_to_apt` builds both output buffers before writing either file, so a failed compile
 never leaves a partial `.apt` beside a stale `.const`.
 
+`sage_apt.raster.rasterize_character` draws one character to a Pillow image with its real
+artwork (the `[apt]` extra): children in depth order, colour transforms multiplied down, each
+sprite on the frame its chosen label settles on (`labels={char_id: "_label"}`), text and button
+hit areas left out. `skip_names` leaves instances undrawn while the result still records where
+every named instance sits (`placements`), so the art can be laid out under content placed
+elsewhere.
+
 ## Notes
 
 - With `--game` and the `[apt]`/`[ui]` extra, both texture paths render real artwork:

@@ -11,6 +11,7 @@ unclassified (`kind == ""`) and render from their description alone, per the pro
 
 from __future__ import annotations
 
+from sage_ini.model.inheritance import inherited_modules
 from sage_utils.factiongraph.model import Power, Weapon
 from sage_utils.views import (
     display_name,
@@ -70,22 +71,19 @@ def _modifier_rows(modifier_list) -> list[tuple[str, str]]:
 def _resolve_extra(game, obj, name: str, power: Power) -> None:
     """Fill `transforms_into` and `modifiers` from any module on `obj` (or a parent) that names the
     power - the WeaponMode/HeroMode/ToggleMounted toggles `special_power_view` does not classify."""
-    owner = obj
-    while owner is not None:
-        for module in getattr(owner, "modules", ()):
-            if _raw_token(module, "SpecialPowerTemplate") != name:
-                continue
-            form = _raw_token(module, "MountedTemplate")
-            if form and form not in {n for n, _ in power.transforms_into}:
-                power.transforms_into.append((form, _display(game, form)))
-            for field in ("AttributeModifier", "HeroAttributeModifier"):
-                mod_name = _raw_token(module, field)
-                modifier_list = game.modifiers.get(mod_name) if mod_name else None
-                if modifier_list is not None:
-                    for row in _modifier_rows(modifier_list):
-                        if row not in power.modifiers:
-                            power.modifiers.append(row)
-        owner = getattr(owner, "parent", None)
+    for module in inherited_modules(obj):
+        if _raw_token(module, "SpecialPowerTemplate") != name:
+            continue
+        form = _raw_token(module, "MountedTemplate")
+        if form and form not in {n for n, _ in power.transforms_into}:
+            power.transforms_into.append((form, _display(game, form)))
+        for field in ("AttributeModifier", "HeroAttributeModifier"):
+            mod_name = _raw_token(module, field)
+            modifier_list = game.modifiers.get(mod_name) if mod_name else None
+            if modifier_list is not None:
+                for row in _modifier_rows(modifier_list):
+                    if row not in power.modifiers:
+                        power.modifiers.append(row)
 
 
 def _resolve_granted_forms(game, name: str, power: Power) -> None:

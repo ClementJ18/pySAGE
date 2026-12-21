@@ -1246,6 +1246,7 @@ class UnitPanel(QWidget):
             note = QLabel(f"{count}{node.name} (effect)")
             note.setObjectName("muted")
             box.addWidget(note)
+            self._add_effect_targets(node.targets, box)
             return
         if not count:
             box.addWidget(self._object_link(node.name))
@@ -1254,6 +1255,27 @@ class UnitPanel(QWidget):
         row.addWidget(QLabel(count.strip()))
         row.addWidget(self._object_link(node.name), 1)
         box.addLayout(row)
+
+    # An effect's weapon can name a whole roster; past this many links the rest are a tooltip.
+    _MAX_EFFECT_TARGETS = 8
+
+    def _add_effect_targets(self, targets: tuple[str, ...], box) -> None:
+        """Links to the objects an effect acts on (its weapons' `+Object` filters), indented
+        under it, e.g. the squire encampment a fortify ping upgrades."""
+        if not targets:
+            return
+        nested = QVBoxLayout()
+        nested.setContentsMargins(16, 0, 0, 0)
+        box.addLayout(nested)
+        shown = targets[: self._MAX_EFFECT_TARGETS]
+        for name in shown:
+            nested.addWidget(self._object_link(name, prefix="Affects: "))
+        rest = targets[len(shown) :]
+        if rest:
+            more = QLabel(f"and {len(rest)} more")
+            more.setObjectName("muted")
+            more.setToolTip("\n".join(rest))
+            nested.addWidget(more)
 
     def _add_fire_weapon_detail(self, button: dict, detail) -> None:
         """The weapon a FIRE_WEAPON button fires (the unit's matching slot)."""

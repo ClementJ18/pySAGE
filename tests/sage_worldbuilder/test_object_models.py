@@ -131,6 +131,13 @@ ChildObject Adder Remover
         End
     End
 End
+ChildObject Redeclarer Parent
+    Draw = W3DScriptedModelDraw ModuleTag_Draw
+        DefaultModelConditionState
+            Model = RedeclaredModel
+        End
+    End
+End
 """
 
 
@@ -147,6 +154,7 @@ def test_child_objects_show_the_draws_they_inherit_with_their_edits(tmp_path):
     assert models.get("Replacer") == (ObjectModel("ReplacedModel"),)
     assert models.get("Remover") == (ObjectModel("OwnModel"),)
     assert models.get("Adder") == (ObjectModel("TreeModel"),)
+    assert models.get("Redeclarer") == (ObjectModel("RedeclaredModel"),)
 
 
 def test_object_models_are_found_whatever_the_names_case():

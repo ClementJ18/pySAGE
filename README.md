@@ -25,7 +25,7 @@ Can be downloaded pre-packaged from here: https://www.moddb.com/games/battle-for
 | --- | --- |
 | [`sage_map`](sage_map/README.md) | Reader/writer for BFME `.map` files, plus a game-aware overlay that resolves script arguments and object references and lints maps. |
 | [`sage_asset`](sage_asset/README.md) | Reader/writer, builder and combiner for `asset.dat`, the BFME2/RotWK art cache index - parse, build one from an art tree, merge a base with a mod overlay, and check it against the art on disk. |
-| [`sage_w3d`](sage_w3d/README.md) | Lossless reader/writer for `.w3d` model files - meshes, materials, skeletons, uncompressed and compressed animation, HLOD level-of-detail data, collision boxes, and dazzles - plus a scene-assembly + PyQt6/OpenGL viewer (`sage-w3d view`, the `w3d-view` extra). |
+| [`sage_w3d`](sage_w3d/README.md) | Lossless reader/writer for `.w3d` model files - meshes, materials, skeletons, uncompressed and compressed animation, HLOD level-of-detail data, collision boxes, and dazzles - plus a scene-assembly + PyQt6/OpenGL viewer (`sage-w3d-viewer`, the `w3d-view` extra). |
 | [`sage_cah`](sage_cah/README.md) | Reader/writer for `.cah`, the BFME2/RotWK Create-a-Hero file - identity, class, colors, powers, "bling" customization/attributes, GUID, and the validating checksum - plus a PyQt6 editor (`sage-cah-ui`, the `cah-ui` extra) that completes over a loaded game's own classes, powers and bling. |
 | [`sage_replay`](sage_replay/README.md) | Reader for SAGE replay files (Generals `.rep`, BFME / BFME2 / RotWK) - the recorded order stream, decoded into build orders, APM and command timing. |
 | [`sage_save`](sage_save/README.md) | Reader and editor for BFME2/RotWK save games (`.BfME2Skirmish` and friends) - a lossless container round-trip and a JSON view of the decoded chunks. **Work in progress**: most per-object state is still being reverse-engineered. |
@@ -63,7 +63,7 @@ pip install "pysage-tools[ui]"           # + the PyQt6 desktop apps (sage-ui)
 pip install "pysage-tools[wiki]"         # + the wiki updater
 pip install "pysage-tools[apt]"          # + reading .const/.apt out of .big archives
 pip install "pysage-tools[asset-ui]"     # + the SAGE Asset desktop app (build/combine asset.dat)
-pip install "pysage-tools[w3d-view]"     # + the OpenGL model viewer (sage-w3d view)
+pip install "pysage-tools[w3d-view]"     # + the OpenGL model viewer (sage-w3d-viewer)
 pip install "pysage-tools[worldbuilder]" # + the map editor (sage-worldbuilder)
 pip install "pysage-tools[patch]"        # + the game.dat disassembly/RE tools
 pip install "pysage-tools[all]"          # + everything above at once
@@ -87,7 +87,8 @@ Console scripts are installed for the CLI tools: `sage-ini`, `sage-lint`, `sage-
 `sage-replay`, `sage-apt`, `sage-map`, `sage-save`, `sage-asset`, `sage-w3d`, `sage-cah`,
 `sage-patch`, `sage-verify`, `sage-vp6` (and the GUI scripts `sage-ui`,
 `sage-lint-ui`, `sage-asset-ui`, the SAGE Asset builder/combiner window, `sage-cah-ui`, the
-SAGE Custom Hero editor, and `sage-worldbuilder`, the map editor).
+SAGE Custom Hero editor, `sage-worldbuilder`, the map editor, and `sage-w3d-viewer`, the W3D
+model viewer).
 
 ### Mod overlays
 

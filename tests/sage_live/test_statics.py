@@ -94,94 +94,103 @@ class FakeGame:
 def build() -> Statics:
     return Statics(
         FakeGame(
-            {
-                "GondorBuildingFoundation": FakeObject(
-                    {"KindOf": "STRUCTURE SELECTABLE BASE_FOUNDATION MP_COUNT_FOR_VICTORY"}
-                ),
-                # A ChildObject that restates nothing - the case that made a name-based filter
-                # look like it worked while quietly missing plots.
-                "GondorBuildingFoundation_Independant": FakeObject(
-                    {}, parent_name="GondorBuildingFoundation"
-                ),
-                # The delta form: adds to the inherited set rather than replacing it.
-                "SummonedFoundation": FakeObject(
-                    {"KindOf": "+SUMMONED"}, parent_name="GondorBuildingFoundation"
-                ),
-                # A delta that removes an inherited flag.
-                "DecorativeFoundation": FakeObject(
-                    {"KindOf": "-BASE_FOUNDATION"}, parent_name="GondorBuildingFoundation"
-                ),
-                # A plain KindOf on a child replaces the parent's outright.
-                "PlainChild": FakeObject(
-                    {"KindOf": "INFANTRY SELECTABLE"}, parent_name="GondorBuildingFoundation"
-                ),
-                # One block stating the field twice, which the loader hands over as a list.
-                # `RohanTheoden_mod_Summoned` spells its flags out and then adds `+SUMMONED` on
-                # a line of its own, twenty lines further down.
-                "RestatedChild": FakeObject(
-                    {"KindOf": ["HERO SELECTABLE INFANTRY", "+SUMMONED"]},
-                    parent_name="GondorBuildingFoundation",
-                ),
-                # The real shape of an Edain economy building: what you order is never what
-                # appears, and each variation restates the same KindOf as its own Object.
-                "GondorWohnhaus": FakeObject(
-                    {
-                        "KindOf": "STRUCTURE IMMOBILE ECONOMY_STRUCTURE IGNORE_FOR_VICTORY",
-                        "BuildVariations": "GondorWohnhaus01 GondorWohnhaus02",
-                    }
-                ),
-                "GondorWohnhaus01": FakeObject(
-                    {"KindOf": "STRUCTURE IMMOBILE ECONOMY_STRUCTURE IGNORE_FOR_VICTORY"}
-                ),
-                "GondorWohnhaus02": FakeObject(
-                    {"KindOf": "STRUCTURE IMMOBILE ECONOMY_STRUCTURE IGNORE_FOR_VICTORY"}
-                ),
-                "GondorFighter": FakeObject({"KindOf": "INFANTRY SELECTABLE SCORE"}),
-                # The container an order is addressed to. Its payload names the member
-                # template and the count, and only the first token is the template.
-                "GondorFighterHorde": FakeObject(
-                    {"KindOf": "INFANTRY SELECTABLE HORDE SCORE"},
-                    modules=[
-                        FakeModule({"Body": "ActiveBody"}),  # a module carrying no payload
-                        FakeModule({"InitialPayload": "GondorFighter GOOD_MEN_GIANT_HORDE_SIZE"}),
-                    ],
-                ),
-                # A container whose payload is itself a container. Both roles at once, which
-                # is the case `is_horde_member` has to resolve in favour of the container.
-                "GondorCombinedHorde": FakeObject(
-                    {"KindOf": "INFANTRY SELECTABLE HORDE"},
-                    modules=[FakeModule({"InitialPayload": "GondorFighterHorde 1"})],
-                ),
-                "NoKindOfAtAll": FakeObject({"Side": "Men"}),
-                # Every animal in the tree writes its whole KindOf as one macro, so a reader
-                # that does not expand answers "carries nothing" - and a live match then reads
-                # a rabbit as a raider and a fish as a flag's defender.
-                "Rabbit": FakeObject({"KindOf": "NATUREUNITS_KINDOF"}),
-                # A delta whose token is a macro: the sign belongs to every flag it brings.
-                "TameRabbit": FakeObject({"KindOf": "-NATUREUNITS_KINDOF"}, parent_name="Rabbit"),
-                # A macro naming another, which is why expansion is a loop rather than a step.
-                "AmbientNoise": FakeObject({"KindOf": "AMBIENT_KINDOF"}),
-                # A creep lair: the flags of any ordinary structure, and a SpawnBehavior that
-                # replaces every defender killed near it. Only the module tells them apart.
-                "DunlandGoblinLair": FakeObject(
-                    {"KindOf": "STRUCTURE IMMOBILE SELECTABLE IGNORE_FOR_VICTORY"},
-                    modules=[
-                        FakeModule({"Body": "ActiveBody"}),
-                        FakeModule({"SpawnTemplateName": "Wildman_Slaved WildmanAxe_Slaved"}),
-                    ],
-                ),
-                "DunlandGoblinLairSnow": FakeObject({}, parent_name="DunlandGoblinLair"),
-                # A lair's defender: as selectable and as mobile as a battalion, and driven by
-                # its master rather than by whoever owns it. So is the civilian an economy
-                # building spawns, which is why this is what tells an army from a list.
-                "Wildman_Slaved": FakeObject(
-                    {"KindOf": "INFANTRY SELECTABLE"},
-                    modules=[FakeModule({"Body": "ActiveBody"}), FakeModule({}, "SlavedUpdate")],
-                ),
-                "Wildman_SlavedSnow": FakeObject({}, parent_name="Wildman_Slaved"),
-                # What the lair leaves behind, written the way the tree writes it: as a macro.
-                "DunlandLairHole": FakeObject({"KindOf": "WILD_HOLE_KINDOF"}),
-            },
+            _link(
+                {
+                    "GondorBuildingFoundation": FakeObject(
+                        {"KindOf": "STRUCTURE SELECTABLE BASE_FOUNDATION MP_COUNT_FOR_VICTORY"}
+                    ),
+                    # A ChildObject that restates nothing - the case that made a name-based filter
+                    # look like it worked while quietly missing plots.
+                    "GondorBuildingFoundation_Independant": FakeObject(
+                        {}, parent_name="GondorBuildingFoundation"
+                    ),
+                    # The delta form: adds to the inherited set rather than replacing it.
+                    "SummonedFoundation": FakeObject(
+                        {"KindOf": "+SUMMONED"}, parent_name="GondorBuildingFoundation"
+                    ),
+                    # A delta that removes an inherited flag.
+                    "DecorativeFoundation": FakeObject(
+                        {"KindOf": "-BASE_FOUNDATION"}, parent_name="GondorBuildingFoundation"
+                    ),
+                    # A plain KindOf on a child replaces the parent's outright.
+                    "PlainChild": FakeObject(
+                        {"KindOf": "INFANTRY SELECTABLE"}, parent_name="GondorBuildingFoundation"
+                    ),
+                    # One block stating the field twice, which the loader hands over as a list.
+                    # `RohanTheoden_mod_Summoned` spells its flags out and then adds `+SUMMONED` on
+                    # a line of its own, twenty lines further down.
+                    "RestatedChild": FakeObject(
+                        {"KindOf": ["HERO SELECTABLE INFANTRY", "+SUMMONED"]},
+                        parent_name="GondorBuildingFoundation",
+                    ),
+                    # The real shape of an Edain economy building: what you order is never what
+                    # appears, and each variation restates the same KindOf as its own Object.
+                    "GondorWohnhaus": FakeObject(
+                        {
+                            "KindOf": "STRUCTURE IMMOBILE ECONOMY_STRUCTURE IGNORE_FOR_VICTORY",
+                            "BuildVariations": "GondorWohnhaus01 GondorWohnhaus02",
+                        }
+                    ),
+                    "GondorWohnhaus01": FakeObject(
+                        {"KindOf": "STRUCTURE IMMOBILE ECONOMY_STRUCTURE IGNORE_FOR_VICTORY"}
+                    ),
+                    "GondorWohnhaus02": FakeObject(
+                        {"KindOf": "STRUCTURE IMMOBILE ECONOMY_STRUCTURE IGNORE_FOR_VICTORY"}
+                    ),
+                    "GondorFighter": FakeObject({"KindOf": "INFANTRY SELECTABLE SCORE"}),
+                    # The container an order is addressed to. Its payload names the member
+                    # template and the count, and only the first token is the template.
+                    "GondorFighterHorde": FakeObject(
+                        {"KindOf": "INFANTRY SELECTABLE HORDE SCORE"},
+                        modules=[
+                            FakeModule({"Body": "ActiveBody"}),  # a module carrying no payload
+                            FakeModule(
+                                {"InitialPayload": "GondorFighter GOOD_MEN_GIANT_HORDE_SIZE"}
+                            ),
+                        ],
+                    ),
+                    # A container whose payload is itself a container. Both roles at once, which
+                    # is the case `is_horde_member` has to resolve in favour of the container.
+                    "GondorCombinedHorde": FakeObject(
+                        {"KindOf": "INFANTRY SELECTABLE HORDE"},
+                        modules=[FakeModule({"InitialPayload": "GondorFighterHorde 1"})],
+                    ),
+                    "NoKindOfAtAll": FakeObject({"Side": "Men"}),
+                    # Every animal in the tree writes its whole KindOf as one macro, so a reader
+                    # that does not expand answers "carries nothing" - and a live match then reads
+                    # a rabbit as a raider and a fish as a flag's defender.
+                    "Rabbit": FakeObject({"KindOf": "NATUREUNITS_KINDOF"}),
+                    # A delta whose token is a macro: the sign belongs to every flag it brings.
+                    "TameRabbit": FakeObject(
+                        {"KindOf": "-NATUREUNITS_KINDOF"}, parent_name="Rabbit"
+                    ),
+                    # A macro naming another, which is why expansion is a loop rather than a step.
+                    "AmbientNoise": FakeObject({"KindOf": "AMBIENT_KINDOF"}),
+                    # A creep lair: the flags of any ordinary structure, and a SpawnBehavior that
+                    # replaces every defender killed near it. Only the module tells them apart.
+                    "DunlandGoblinLair": FakeObject(
+                        {"KindOf": "STRUCTURE IMMOBILE SELECTABLE IGNORE_FOR_VICTORY"},
+                        modules=[
+                            FakeModule({"Body": "ActiveBody"}),
+                            FakeModule({"SpawnTemplateName": "Wildman_Slaved WildmanAxe_Slaved"}),
+                        ],
+                    ),
+                    "DunlandGoblinLairSnow": FakeObject({}, parent_name="DunlandGoblinLair"),
+                    # A lair's defender: as selectable and as mobile as a battalion, and driven by
+                    # its master rather than by whoever owns it. So is the civilian an economy
+                    # building spawns, which is why this is what tells an army from a list.
+                    "Wildman_Slaved": FakeObject(
+                        {"KindOf": "INFANTRY SELECTABLE"},
+                        modules=[
+                            FakeModule({"Body": "ActiveBody"}),
+                            FakeModule({}, "SlavedUpdate"),
+                        ],
+                    ),
+                    "Wildman_SlavedSnow": FakeObject({}, parent_name="Wildman_Slaved"),
+                    # What the lair leaves behind, written the way the tree writes it: as a macro.
+                    "DunlandLairHole": FakeObject({"KindOf": "WILD_HOLE_KINDOF"}),
+                }
+            ),
             macros={
                 "NATUREUNITS_KINDOF": "PRELOAD INFANTRY NOT_AUTOACQUIRABLE NO_BASE_CAPTURE INERT",
                 "WILD_HOLE_KINDOF": "PRELOAD STRUCTURE IMMOBILE REBUILD_HOLE NOT_AUTOACQUIRABLE",

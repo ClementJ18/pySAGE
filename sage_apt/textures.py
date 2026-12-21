@@ -94,6 +94,10 @@ class AptTextureResolver:
         """The parsed fills for a shape's geometry id (empty when none/unloaded)."""
         return self.geometry.get(geometry_id, [])
 
+    def atlas_image(self, image_id: int) -> Image.Image | None:
+        """The whole decoded RGBA atlas texture an image samples (cached), or None."""
+        return self._atlas_for(self.image_map.texture_of(image_id))
+
     def atlas_size(self, image_id: int) -> tuple[int, int] | None:
         """The (width, height) of the atlas texture an image samples, or None."""
         atlas = self._atlas_for(self.image_map.texture_of(image_id))

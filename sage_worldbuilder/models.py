@@ -35,6 +35,7 @@ from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Protocol
 
 from sage_ini.model.enums import LodLevel
+from sage_ini.model.inheritance import object_draws as assembled_draws
 from sage_map.assets.global_lighting import TimeOfTheDay
 from sage_w3d.w3d import W3DFile, parse_w3d
 from sage_worldbuilder.lod import DEFAULT_LOD_LEVEL, current_model_lod, draw_is_visible
@@ -213,55 +214,7 @@ def _shown_state(draw: object, conditions: frozenset[str]) -> object | None:
     return next((state for state in _states(draw) if _state_model(state)), None)
 
 
-def _removed_tags(owner: object) -> set[str]:
-    """The module tags `owner` itself removes. Read from its own fields: through a `ChildObject`
-    the attribute would come from the parent when the child names none."""
-    fields = getattr(owner, "_fields", None)
-    raw = fields.get("RemoveModule") if isinstance(fields, dict) else None
-    values = raw if isinstance(raw, list) else [raw] if raw is not None else []
-    return {word.lower() for value in values for word in str(value).split()}
-
-
-def _is_draw(module: object) -> bool:
-    from sage_ini.model.objects import Draw  # noqa: PLC0415 - the model is loaded with the game
-
-    return isinstance(module, Draw)
-
-
-def _draws(template: object) -> list[object]:
-    """The template's draw modules as the engine assembles them. A `ChildObject` starts from its
-    parent's, drops the ones its `RemoveModule` tags name, swaps those its `ReplaceModule` blocks
-    name, then adds its `AddModule` draws and its own `Draw` lines."""
-    chain: list[object] = []
-    current: object | None = template
-    while current is not None and all(current is not seen for seen in chain):
-        chain.append(current)
-        current = getattr(current, "parent", None)
-    draws: list[object] = []
-    for owner in reversed(chain):
-        removed = _removed_tags(owner)
-        replacements = {
-            _first_word(getattr(wrapper, "name", None)).lower(): getattr(wrapper, "module", None)
-            for wrapper in getattr(owner, "ReplaceModule", None) or []
-        }
-        kept = []
-        for draw in draws:
-            tag = str(getattr(draw, "tag", None) or "").lower()
-            if tag and tag in removed:
-                continue
-            if tag and tag in replacements:
-                replacement = replacements[tag]
-                if _is_draw(replacement):
-                    kept.append(replacement)
-                continue
-            kept.append(draw)
-        added = [
-            wrapper.module
-            for wrapper in getattr(owner, "AddModule", None) or []
-            if _is_draw(getattr(wrapper, "module", None))
-        ]
-        draws = kept + added + list(getattr(owner, "Draw", None) or [])
-    return draws
+_draws = assembled_draws
 
 
 def object_draws(template: object) -> list[object]:

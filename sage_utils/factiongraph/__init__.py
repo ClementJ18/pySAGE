@@ -10,9 +10,11 @@ a mod checkout's `bases/` folder, the CLI, report and diff; `sage_ui` renders th
 
 from sage_utils.factiongraph.bases import (
     BaseLayout,
+    LazyBaseLayouts,
     collect_base_layouts,
     find_base_file,
     game_base_layout,
+    read_base_layouts,
     resolve_base_layout,
 )
 from sage_utils.factiongraph.graph import (
@@ -66,7 +68,9 @@ __all__ = [
     "build_faction_graphs",
     "build_profile",
     "builder_targets",
+    "LazyBaseLayouts",
     "collect_base_layouts",
+    "read_base_layouts",
     "find_base_file",
     "find_faction",
     "game_base_layout",

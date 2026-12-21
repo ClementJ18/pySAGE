@@ -106,9 +106,7 @@ from sage_w3d.mesh import (
     VertexMaterials,
 )
 from sage_w3d.objects import CollisionBox, Dazzle
-from sage_w3d.render.pose import AnimationSource, PoseEvaluator
-from sage_w3d.render.scene import DirectoryResolver, build_scene
-from sage_w3d.w3d import W3DFile, parse_w3d_from_path, write_w3d
+from sage_w3d.w3d import parse_w3d_from_path, write_w3d
 
 # One fixed chunk id per named (non chunk_type-tagged) dataclass - the tagged generic wrappers
 # (StringChunk, Vec3ListChunk, ..., Prelit, HLODSubObjectArray) carry their own `chunk_type`
@@ -341,30 +339,16 @@ def _run_check(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
-def _view_animation_sources(model: W3DFile, anim_path: Path | None) -> list[AnimationSource]:
-    """The model's own `animations + compressed_animations`, plus `anim_path`'s (parsed
-    separately) if given - the same "model file, optionally plus a standalone animation file"
-    shape `examples/sage_w3d/view_model.py`'s `--anim` uses."""
-    sources: list[AnimationSource] = [*model.animations, *model.compressed_animations]
-    if anim_path is not None:
-        anim_model = parse_w3d_from_path(anim_path)
-        sources += [*anim_model.animations, *anim_model.compressed_animations]
-    return sources
-
-
 def _run_view(args: argparse.Namespace) -> int:
     try:
-        from PyQt6.QtCore import Qt  # noqa: PLC0415 - needs [w3d-view]
-        from PyQt6.QtGui import QKeySequence, QShortcut  # noqa: PLC0415 - needs [w3d-view]
-        from PyQt6.QtWidgets import QApplication, QMainWindow  # noqa: PLC0415 - needs [w3d-view]
+        from PyQt6.QtWidgets import QApplication  # noqa: PLC0415 - needs [w3d-view]
 
         from sage_utils.widgets import (  # noqa: PLC0415
-            ThemeAction,
             apply_theme,
             ignore_wheel_on_inputs,
             saved_dark_theme,
         )
-        from sage_w3d.render.viewport import PlaybackController, W3DViewport  # noqa: PLC0415
+        from sage_w3d.viewer.window import ViewerWindow  # noqa: PLC0415 - needs [w3d-view]
     except ImportError as exc:
         print(
             f'view: {exc}\nInstall the "w3d-view" extra: pip install "pysage-tools[w3d-view]"',
@@ -372,31 +356,11 @@ def _run_view(args: argparse.Namespace) -> int:
         )
         return 1
 
-    model = parse_w3d_from_path(args.w3d)
-    art_dirs = args.art if args.art else [args.w3d.parent]
-    scene = build_scene(model, DirectoryResolver(*art_dirs))
-
     app = QApplication.instance() or QApplication(sys.argv[:1])
     ignore_wheel_on_inputs(app)  # type: ignore[arg-type]  # instance() is the QApplication here
     apply_theme(saved_dark_theme(), persist=False)  # the theme the other SAGE apps last used
-    window = QMainWindow()
-    window.setWindowTitle(args.w3d.name)
-    menu_bar = window.menuBar()
-    view_menu = menu_bar.addMenu("&View") if menu_bar is not None else None
-    if view_menu is not None:
-        view_menu.addAction(ThemeAction(window))
-    viewport = W3DViewport(scene)
-    window.setCentralWidget(viewport)
-    window.resize(900, 700)
-
-    sources = _view_animation_sources(model, args.anim)
-    if sources and scene.hierarchy is not None:
-        controller = PlaybackController(viewport, parent=window)
-        controller.set_evaluator(PoseEvaluator(scene.hierarchy, sources[0]))
-        controller.play()
-        shortcut = QShortcut(QKeySequence(Qt.Key.Key_Space), window)
-        shortcut.activated.connect(controller.toggle)
-
+    paths = [args.w3d] if args.anim is None else [args.w3d, args.anim]
+    window = ViewerWindow(paths, extra_directories=args.art)
     window.show()
     app.exec()
     return 0
@@ -425,14 +389,14 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("path", type=existing_path)
     check.set_defaults(func=_run_check)
 
-    view = subparsers.add_parser("view", help="open a PyQt6/OpenGL viewer (needs [w3d-view])")
+    view = subparsers.add_parser("view", help="open the W3D viewer (needs [w3d-view])")
     view.add_argument("w3d", type=existing_file)
     view.add_argument(
         "--art",
         type=existing_dir,
         nargs="*",
         default=[],
-        help="art directories to resolve skeletons/textures from (default: the model's directory)",
+        help="more folders to look up skeletons/textures in, before the viewer's own sources",
     )
     view.add_argument(
         "--anim",

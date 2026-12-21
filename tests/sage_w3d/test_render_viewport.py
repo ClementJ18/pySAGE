@@ -58,3 +58,11 @@ class TestPlaybackController:
     def test_has_the_expected_transport_api(self):
         for name in ("play", "pause", "toggle", "set_frame", "set_evaluator", "frame_changed"):
             assert hasattr(PlaybackController, name)
+
+
+def test_viewer_window_imports_and_is_a_main_window():
+    from PyQt6.QtWidgets import QMainWindow  # noqa: PLC0415 - after the importorskip guard
+
+    from sage_w3d.viewer.window import ViewerWindow  # noqa: PLC0415
+
+    assert issubclass(ViewerWindow, QMainWindow)

@@ -44,6 +44,7 @@ from sage_ini.loader import load_game, load_map
 from sage_ini.model.behaviors import CastleBehavior
 from sage_ini.model.enums import CommandTypes
 from sage_ini.model.game import Game
+from sage_ini.model.inheritance import inherited_modules
 from sage_ini.model.ini_objects import Object
 from sage_ini.model.objects import IniObject
 from sage_ini.parser.blockparser import parse_file
@@ -254,7 +255,7 @@ class GameData:
         # the clicking player's faction actually gets.
         castle_bases: dict[str, dict[str, str]] = {}
         for obj_name, obj in game.objects.items():
-            for module in getattr(obj, "modules", ()):
+            for module in inherited_modules(obj):
                 if not isinstance(module, CastleBehavior):
                     continue
                 raw = module._fields.get("CastleToUnpackForFaction")

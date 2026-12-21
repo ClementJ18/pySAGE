@@ -79,6 +79,8 @@ def _user32() -> ctypes.CDLL:
 
 def windows_of(pid: int) -> list[tuple[int, str, int, int]]:
     """Every visible top-level window the process owns, as `(hwnd, class, width, height)`."""
+    if sys.platform != "win32":
+        raise RuntimeError(f"listing windows needs Windows; this is {sys.platform}")
     user32 = _user32()
     found: list[tuple[int, str, int, int]] = []
     enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)

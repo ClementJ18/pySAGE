@@ -69,6 +69,9 @@ class FakeModifierList:
 
 class FakeGame:
     def __init__(self, objects, **tables) -> None:
+        for obj in objects.values():  # the loader links each ChildObject to its parent
+            if obj.parent_name is not None:
+                obj.parent = objects.get(obj.parent_name)
         self.tables = {"objects": objects, **tables}
         self.macros: dict[str, str] = {}
 

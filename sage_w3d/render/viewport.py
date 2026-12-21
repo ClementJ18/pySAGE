@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from OpenGL.GL import (
+    GL_ALPHA_TEST,
     GL_AMBIENT,
     GL_AMBIENT_AND_DIFFUSE,
     GL_BLEND,
@@ -30,14 +31,20 @@ from OpenGL.GL import (
     GL_DEPTH_TEST,
     GL_DIFFUSE,
     GL_FALSE,
+    GL_FILL,
     GL_FLOAT,
     GL_FRONT_AND_BACK,
+    GL_GREATER,
     GL_LIGHT0,
     GL_LIGHTING,
+    GL_LINE,
     GL_LINEAR,
+    GL_LINES,
     GL_MODELVIEW,
     GL_NORMAL_ARRAY,
+    GL_ONE,
     GL_ONE_MINUS_SRC_ALPHA,
+    GL_POINTS,
     GL_POSITION,
     GL_PROJECTION,
     GL_REPEAT,
@@ -54,15 +61,18 @@ from OpenGL.GL import (
     GL_UNSIGNED_BYTE,
     GL_UNSIGNED_INT,
     GL_VERTEX_ARRAY,
+    glAlphaFunc,
     glBindTexture,
     glBlendFunc,
     glClear,
     glClearColor,
     glColor4f,
     glColorMaterial,
+    glDeleteTextures,
     glDepthMask,
     glDisable,
     glDisableClientState,
+    glDrawArrays,
     glDrawElements,
     glEnable,
     glEnableClientState,
@@ -72,6 +82,8 @@ from OpenGL.GL import (
     glMatrixMode,
     glMultMatrixf,
     glNormalPointer,
+    glPointSize,
+    glPolygonMode,
     glTexCoordPointer,
     glTexImage2D,
     glTexParameteri,
@@ -93,6 +105,9 @@ from sage_w3d.render.scene import RenderMesh, Scene
 from sage_w3d.render.textures import decode_texture
 
 __all__ = ["CAMERA_PRESETS", "LIGHTING_PRESETS", "PlaybackController", "W3DViewport"]
+
+# Bones are drawn over the model, in a colour that reads on both light and dark backgrounds.
+_BONE_COLOR = (1.0, 0.8, 0.1, 1.0)
 
 CAMERA_FOV = 45.0
 CAMERA_PADDING = 1.5
@@ -189,6 +204,9 @@ class _MeshBuffers:
     two_sided: bool
     translucent: bool
     sort_level: int
+    alpha_test: bool
+    additive: bool
+    unlit: bool
     rest_positions: np.ndarray
     rest_normals: np.ndarray
     skin_local_positions: np.ndarray | None
@@ -200,7 +218,6 @@ class _MeshBuffers:
     rigid_bone: int | None
     visible: bool = field(default=True)
     pose_visible: bool = field(default=True)
-    texture_id: int | None = field(default=None)
 
 
 def _build_buffers(mesh: RenderMesh) -> _MeshBuffers:
@@ -216,8 +233,11 @@ def _build_buffers(mesh: RenderMesh) -> _MeshBuffers:
         texture_name=mesh.texture,
         color=mesh.color,
         two_sided=mesh.two_sided,
-        translucent=mesh.translucent,
+        translucent=mesh.translucent or mesh.additive,
         sort_level=mesh.sort_level,
+        alpha_test=mesh.alpha_test,
+        additive=mesh.additive,
+        unlit=mesh.unlit,
         rest_positions=positions,
         rest_normals=normals,
         skin_local_positions=(
@@ -275,6 +295,13 @@ class W3DViewport(QOpenGLWidget):
         self._bbox_center = (0.0, 0.0, 0.0)
         self._last_mouse: QPointF | None = None
         self._lighting_preset = "Default"
+        self._texture_ids: dict[str, int] = {}
+        self._stale_texture_ids: list[int] = []
+        self._wireframe = False
+        self._show_bones = False
+        self._bone_parents: list[int] = []
+        self._bone_matrices: np.ndarray | None = None
+        self._background_override: tuple[float, float, float] | None = None
         # The ground behind the model, in the shared SAGE theme's background; followed on a
         # theme flip.
         self._background = (0.0, 0.0, 0.0)
@@ -283,10 +310,46 @@ class W3DViewport(QOpenGLWidget):
         self._scene = scene
         self.set_scene(scene)
 
-    def set_scene(self, scene: Scene) -> None:
+    def set_scene(self, scene: Scene, textures: dict[str, bytes] | None = None) -> None:
+        """Show `scene`, framed by `reset_camera`. `textures`, when given, replaces the texture
+        bytes by name; a texture whose bytes are unchanged keeps its uploaded copy."""
         self._scene = scene
         self._meshes = [_build_buffers(m) for m in scene.meshes]
+        if textures is not None:
+            for name in list(self._texture_ids):
+                if textures.get(name) is not self._textures_data.get(name):
+                    self._stale_texture_ids.append(self._texture_ids.pop(name))
+            self._textures_data = dict(textures)
+        hierarchy = scene.hierarchy
+        self._bone_parents = [p.parent_id for p in hierarchy.pivots] if hierarchy else []
+        self._bone_matrices = (
+            np.array([m for _, m in scene.bones], dtype=np.float32) if scene.bones else None
+        )
         self.reset_camera()
+
+    @property
+    def polygon_count(self) -> int:
+        """Triangles drawn in the current frame."""
+        return sum(len(m.indices) // 3 for m in self._meshes if m.visible and m.pose_visible)
+
+    def set_wireframe(self, enabled: bool) -> None:
+        self._wireframe = enabled
+        self.update()
+
+    def set_show_bones(self, enabled: bool) -> None:
+        self._show_bones = enabled
+        self.update()
+
+    def set_background(self, color: tuple[float, float, float] | None) -> None:
+        """Clear to `color` (0-1 RGB), or to the theme's canvas colour for `None`."""
+        self._background_override = color
+        self.update()
+
+    def orbit(self, yaw_deg: float, pitch_deg: float = 0.0) -> None:
+        """Turn the model as a mouse drag would: `yaw_deg` about the screen's vertical axis,
+        `pitch_deg` about its horizontal one."""
+        self._rotation = _rotation_y(yaw_deg) @ self._rotation @ _rotation_x(pitch_deg)
+        self.update()
 
     def set_mesh_visible(self, name: str, visible: bool) -> None:
         for mesh in self._meshes:
@@ -310,10 +373,15 @@ class W3DViewport(QOpenGLWidget):
                 mesh.positions = mesh.rest_positions
                 mesh.normals = mesh.rest_normals
                 mesh.pose_visible = True
+            bones = self._scene.bones
+            self._bone_matrices = (
+                np.array([m for _, m in bones], dtype=np.float32) if bones else None
+            )
             self.update()
             return
 
         matrices = np.array(pose.world_matrices, dtype=np.float32)
+        self._bone_matrices = matrices
         for mesh in self._meshes:
             if (
                 mesh.skin_local_positions is not None
@@ -383,7 +451,10 @@ class W3DViewport(QOpenGLWidget):
         glMatrixMode(GL_MODELVIEW)
 
     def paintGL(self) -> None:
-        glClearColor(*self._background, 1.0)
+        if self._stale_texture_ids:
+            glDeleteTextures(self._stale_texture_ids)
+            self._stale_texture_ids = []
+        glClearColor(*(self._background_override or self._background), 1.0)
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         glLoadIdentity()
         self._apply_lighting()
@@ -399,24 +470,69 @@ class W3DViewport(QOpenGLWidget):
             key=lambda m: m.sort_level,
         )
 
+        glPolygonMode(GL_FRONT_AND_BACK, GL_LINE if self._wireframe else GL_FILL)
         glDisable(GL_BLEND)
         glDepthMask(GL_TRUE)
         for mesh in opaque:
             self._draw_mesh(mesh)
 
         glEnable(GL_BLEND)
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
         glDepthMask(GL_FALSE)
         for mesh in translucent:
+            if mesh.additive:
+                glBlendFunc(GL_SRC_ALPHA, GL_ONE)
+            else:
+                glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
             self._draw_mesh(mesh)
         glDepthMask(GL_TRUE)
         glDisable(GL_BLEND)
+        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL)
+
+        if self._show_bones:
+            self._draw_bones()
+
+    def _draw_bones(self) -> None:
+        """A line from each bone to its parent and a dot on every joint, drawn over the model."""
+        matrices = self._bone_matrices
+        if matrices is None or len(matrices) == 0:
+            return
+        joints = np.ascontiguousarray(matrices[:, :3, 3], dtype=np.float32)
+        segments = [
+            (joints[parent], joints[index])
+            for index, parent in enumerate(self._bone_parents)
+            if 0 <= parent < len(joints) and index < len(joints)
+        ]
+        glDisable(GL_LIGHTING)
+        glDisable(GL_TEXTURE_2D)
+        glDisable(GL_DEPTH_TEST)
+        glDisableClientState(GL_NORMAL_ARRAY)
+        glDisableClientState(GL_TEXTURE_COORD_ARRAY)
+        glColor4f(*_BONE_COLOR)
+        if segments:
+            lines = np.ascontiguousarray(np.array(segments, dtype=np.float32).reshape(-1, 3))
+            glVertexPointer(3, GL_FLOAT, 0, lines)
+            glDrawArrays(GL_LINES, 0, len(lines))
+        glPointSize(5.0)
+        glVertexPointer(3, GL_FLOAT, 0, joints)
+        glDrawArrays(GL_POINTS, 0, len(joints))
+        glEnableClientState(GL_NORMAL_ARRAY)
+        glEnable(GL_DEPTH_TEST)
+        glEnable(GL_LIGHTING)
 
     def _draw_mesh(self, mesh: _MeshBuffers) -> None:
         if mesh.two_sided:
             glDisable(GL_CULL_FACE)
         else:
             glEnable(GL_CULL_FACE)
+        if mesh.alpha_test:
+            glEnable(GL_ALPHA_TEST)
+            glAlphaFunc(GL_GREATER, 0.5)
+        else:
+            glDisable(GL_ALPHA_TEST)
+        if mesh.unlit:
+            glDisable(GL_LIGHTING)
+        else:
+            glEnable(GL_LIGHTING)
 
         texture_id = self._texture_id_for(mesh)
         if texture_id is not None:
@@ -424,6 +540,8 @@ class W3DViewport(QOpenGLWidget):
             glBindTexture(GL_TEXTURE_2D, texture_id)
             glEnableClientState(GL_TEXTURE_COORD_ARRAY)
             glTexCoordPointer(2, GL_FLOAT, 0, mesh.uvs)
+            # The texture carries the colour; the vertex material only tints untextured meshes.
+            glColor4f(1.0, 1.0, 1.0, 1.0)
         else:
             glDisable(GL_TEXTURE_2D)
             glDisableClientState(GL_TEXTURE_COORD_ARRAY)
@@ -434,15 +552,20 @@ class W3DViewport(QOpenGLWidget):
         glDrawElements(GL_TRIANGLES, len(mesh.indices), GL_UNSIGNED_INT, mesh.indices)
 
     def _texture_id_for(self, mesh: _MeshBuffers) -> int | None:
-        if mesh.texture_name is None or mesh.uvs is None:
+        name = mesh.texture_name
+        if name is None or mesh.uvs is None:
             return None
-        if mesh.texture_id is not None:
-            return mesh.texture_id
-        data = self._textures_data.get(mesh.texture_name)
+        if name in self._texture_ids:
+            return self._texture_ids[name]
+        data = self._textures_data.get(name)
         if data is None:
             return None
-        mesh.texture_id = self._load_texture(data)
-        return mesh.texture_id
+        try:
+            texture_id = self._load_texture(data)
+        except (OSError, ValueError):
+            return None
+        self._texture_ids[name] = texture_id
+        return texture_id
 
     def _load_texture(self, data: bytes) -> int:
         width, height, rgba = decode_texture(data)
@@ -542,6 +665,8 @@ class PlaybackController(QObject):
         self._evaluator: PoseEvaluator | None = None
         self._frame = 0.0
         self._playing = False
+        self.speed = 1.0
+        self.loop = True
         self._elapsed = QElapsedTimer()
         self._timer = QTimer(self)
         self._timer.setInterval(_TIMER_INTERVAL_MS)
@@ -550,6 +675,14 @@ class PlaybackController(QObject):
     @property
     def playing(self) -> bool:
         return self._playing
+
+    @property
+    def frame(self) -> float:
+        return self._frame
+
+    @property
+    def evaluator(self) -> PoseEvaluator | None:
+        return self._evaluator
 
     def set_evaluator(self, evaluator: PoseEvaluator | None) -> None:
         """Switches to a new evaluator (or `None`, restoring the rest pose) and stops playback -
@@ -566,6 +699,8 @@ class PlaybackController(QObject):
     def play(self) -> None:
         if self._evaluator is None or self._playing:
             return
+        if not self.loop and self._frame >= max(self._evaluator.num_frames - 1, 1):
+            self._frame = 0.0
         self._playing = True
         self._elapsed.start()
         self._timer.start()
@@ -591,7 +726,14 @@ class PlaybackController(QObject):
             return
         dt_seconds = self._elapsed.restart() / 1000.0
         span = max(self._evaluator.num_frames - 1, 1)
-        self._frame = math.fmod(self._frame + dt_seconds * self._evaluator.frame_rate, span)
+        frame = self._frame + dt_seconds * self._evaluator.frame_rate * self.speed
+        if self.loop:
+            self._frame = math.fmod(frame, span)
+        elif frame >= span:
+            self._frame = float(span)
+            self.pause()
+        else:
+            self._frame = frame
         self._apply()
 
     def _apply(self) -> None:

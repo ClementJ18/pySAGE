@@ -97,16 +97,13 @@ def _special_power_modules(obj, name) -> list:
     several modules sharing the template - an enabler, a paused starter and the module
     carrying the effect - so the caller picks the one it renders."""
     modules = []
-    owner = obj
-    while owner is not None:
-        for module in getattr(owner, "modules", ()):
-            raw = module._fields.get("SpecialPowerTemplate")
-            if raw is None:
-                continue
-            token = raw[-1] if isinstance(raw, list) else raw
-            if str(token).split()[0] == name:
-                modules.append(module)
-        owner = getattr(owner, "parent", None)
+    for module in all_modules(obj):
+        raw = module._fields.get("SpecialPowerTemplate")
+        if raw is None:
+            continue
+        token = raw[-1] if isinstance(raw, list) else raw
+        if str(token).split()[0] == name:
+            modules.append(module)
     return modules
 
 

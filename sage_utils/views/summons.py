@@ -5,10 +5,12 @@ object gets a role:
 
 - an **egg** is a placeholder that is not selectable, removes itself (a `LifetimeUpdate` or
   `DeletionUpdate`) and hatches a payload: a death OCL (`CreateObjectDie`, `SlowDeathBehavior`),
-  an `ObjectCreationUpgrade.ThingToSpawn` or a `SpawnBehavior`'s slaves. Its children are what
-  it hatches;
+  an `ObjectCreationUpgrade.ThingToSpawn` or a `SpawnBehavior`'s slaves. An unnamed spawner that
+  stays (an invisible structure whose `SpawnBehavior` makes the summon) is an egg too. Its
+  children are what it hatches;
 - an **effect** is an object that is neither selectable nor named: a ping, an aura holder, a
-  storm. It carries the ability's mechanics, not a summon;
+  storm. It carries the ability's mechanics, not a summon. Its `targets` are the objects its
+  weapons name in a nugget's `SpecialObjectFilter` (`+AmrothKnappenlager`): what it acts on;
 - a **horde** carries its `InitialPayload` members;
 - a **unit** is anything else the player gets.
 
@@ -25,6 +27,8 @@ from dataclasses import dataclass, replace
 from sage_ini.model.behaviors import (
     CreateObjectDieBehavior,
     DeletionUpdate,
+    FireWeaponUpdate,
+    FireWeaponWhenDeadBehavior,
     HordeContain,
     LifetimeUpdate,
     ObjectCreationUpgrade,
@@ -65,7 +69,8 @@ class SummonNode:
     creates it (`OCL <name>`, or `<egg> <module>`). `requires` / `forbids` are the upgrades the
     creation needs or must not have: a `CreateObject`'s `RequiredUpgrades` / `ForbiddenUpgrades`,
     or the hatching module's `TriggeredBy`. `members` are a horde's `(object, count)` payload.
-    `lifetime` is in seconds: the object's own `LifetimeUpdate`, else its members'."""
+    `lifetime` is in seconds: the object's own `LifetimeUpdate`, else its members'. `targets`
+    are the objects an effect's weapons name in their filters."""
 
     name: str
     count: int
@@ -76,6 +81,7 @@ class SummonNode:
     members: tuple[tuple[str, int], ...] = ()
     lifetime: float | None = None
     children: tuple["SummonNode", ...] = ()
+    targets: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,13 +185,50 @@ def _hatches(obj) -> list[_Hatch]:
     return hatches
 
 
+def _effect_weapons(obj) -> list:
+    """The weapons an effect object fires: on a timer (`FireWeaponUpdate`) or as it dies
+    (`FireWeaponWhenDead`, a `SlowDeathBehavior` phase weapon)."""
+    weapons = []
+    for module in all_modules(obj):
+        if isinstance(module, FireWeaponUpdate):
+            weapons.append(safe(lambda m=module: m.Weapon))
+        elif isinstance(module, FireWeaponWhenDeadBehavior):
+            weapons.append(safe(lambda m=module: m.DeathWeapon))
+        elif isinstance(module, SlowDeathBehavior):
+            grouped = safe(lambda m=module: m.Weapon, {}) or {}
+            for bucket in grouped.values():
+                weapons.extend(bucket if isinstance(bucket, list) else [bucket])
+    return [w for w in weapons if w is not None]
+
+
+def _targets(game, obj) -> tuple[str, ...]:
+    """The objects `obj`'s weapons name with `+Object` in a nugget's `SpecialObjectFilter`,
+    in first-seen order. KindOf flags and `NONE` filters (whose entries are exclusions) are
+    left out."""
+    names: list[str] = []
+    for weapon in _effect_weapons(obj):
+        for nugget in safe(lambda w=weapon: w.Nuggets, []) or []:
+            object_filter = safe(lambda n=nugget: n.SpecialObjectFilter)
+            if object_filter is None:
+                continue
+            if getattr(getattr(object_filter, "descriptor", None), "name", None) == "NONE":
+                continue
+            for member in getattr(object_filter, "inclusion", ()) or ():
+                name = getattr(member, "name", None) or str(member)
+                if name in game.objects:
+                    names.append(name)
+    return tuple(dict.fromkeys(names))
+
+
 def _is_egg(obj) -> bool:
-    """Not selectable, gone by itself, and hatching something: a placeholder, not a unit that
-    merely drops debris or spawns guards."""
+    """Not selectable and hatching something, and either gone by itself or an unnamed spawner:
+    a placeholder, not a unit that merely drops debris or spawns guards."""
     if "SELECTABLE" in _kinds(obj):
         return False
-    vanishes = any(isinstance(m, LifetimeUpdate | DeletionUpdate) for m in all_modules(obj))
-    return vanishes and bool(_hatches(obj))
+    modules = list(all_modules(obj))
+    vanishes = any(isinstance(m, LifetimeUpdate | DeletionUpdate) for m in modules)
+    spawner = not _is_named(obj) and any(isinstance(m, SpawnBehavior) for m in modules)
+    return (vanishes or spawner) and bool(_hatches(obj))
 
 
 def _node(game, name: str, count: int, source: str, path: frozenset[str], **conditions):
@@ -207,7 +250,15 @@ def _node(game, name: str, count: int, source: str, path: frozenset[str], **cond
             **conditions,
         )
     if "SELECTABLE" not in _kinds(obj) and not _is_named(obj):
-        return SummonNode(name, count, ROLE_EFFECT, source, lifetime=_lifetime(obj), **conditions)
+        return SummonNode(
+            name,
+            count,
+            ROLE_EFFECT,
+            source,
+            lifetime=_lifetime(obj),
+            targets=_targets(game, obj),
+            **conditions,
+        )
     members = _members(obj)
     lifetime = _lifetime(obj)
     if lifetime is None and members:

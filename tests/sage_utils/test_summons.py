@@ -102,6 +102,61 @@ Object Spawner
     SpawnTemplateName = Skeleton
   End
 End
+Object StandingSpawner
+  KindOf = STRUCTURE UNATTACKABLE
+  Behavior = SpawnBehavior ModuleTag_Spawn
+    SpawnNumber = 1
+    SpawnTemplateName = Dragon
+  End
+End
+Object Lair
+  KindOf = STRUCTURE UNATTACKABLE
+  DisplayName = OBJECT:Lair
+  Behavior = SpawnBehavior ModuleTag_Spawn
+    SpawnNumber = 1
+    SpawnTemplateName = Dragon
+  End
+End
+ObjectCreationList OCL_Standing
+  CreateObject
+    ObjectNames = StandingSpawner
+  End
+  CreateObject
+    ObjectNames = Lair
+  End
+End
+Object Camp
+  KindOf = SELECTABLE STRUCTURE
+  DisplayName = OBJECT:Camp
+End
+ModifierList FortifyCamp
+  Category = SPELL
+  Duration = 1000
+End
+Weapon FortifyWeapon
+  AttackRange = 50.0
+  AttributeModifierNugget
+    AttributeModifier = FortifyCamp
+    Radius = 42
+    SpecialObjectFilter = ANY +Camp +STRUCTURE ALLIES
+  End
+End
+Object FortifyPing
+  KindOf = INERT UNATTACKABLE
+  Behavior = LifetimeUpdate ModuleTag_Life
+    MinLifetime = 0
+    MaxLifetime = 0
+  End
+  Behavior = SlowDeathBehavior ModuleTag_Hatch
+    DestructionDelay = 0
+    Weapon = FINAL FortifyWeapon
+  End
+End
+ObjectCreationList OCL_Fortify
+  CreateObject
+    ObjectNames = FortifyPing
+  End
+End
 ObjectCreationList OCL_Summon
   CreateObject
     ObjectNames = ScoutHorde
@@ -194,6 +249,25 @@ def test_random_picks_merge_and_a_selectable_unit_is_never_an_egg():
         SummonedUnit(("Skeleton", "SkeletonArcher"), 10, "unit"),
         SummonedUnit(("Dragon",), 1, "unit", lifetime=90.0, requires=("Upgrade_Level_5",)),
     ]
+
+
+def test_an_unnamed_spawner_that_stays_hatches_its_spawn():
+    game = _game()
+    spawner, lair = summon_tree(game, game.objectcreationlists["OCL_Standing"])
+    assert spawner.role == "egg"
+    assert [(c.name, c.source) for c in spawner.children] == [
+        ("Dragon", "StandingSpawner SpawnBehavior ModuleTag_Spawn")
+    ]
+    # A named spawner is something the player sees: a lair, not a placeholder.
+    assert lair.role == "unit"
+    assert summoned_units([spawner]) == [SummonedUnit(("Dragon",), 1, "unit", lifetime=90.0)]
+
+
+def test_an_effect_links_the_objects_its_weapon_names():
+    [ping] = summon_tree(_game(), _game().objectcreationlists["OCL_Fortify"])
+    # The death weapon's filter names the camp; the KindOf flag beside it is no link.
+    assert (ping.role, ping.targets) == ("effect", ("Camp",))
+    assert summoned_units([ping]) == []
 
 
 def test_a_missing_ocl_summons_nothing():

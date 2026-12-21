@@ -11,14 +11,18 @@ placed template's KindOf): it finds the layout file, reads the distinct placed t
 classifies them into citadel / foundation / prebuilt by KindOf. `sagemap` is an optional
 dependency; without it base decomposition degrades to empty rather than failing.
 
-Two consumption paths: `resolve_base_layout` reads a mod checkout's `bases/` folder on demand
-(what a mod overlay's CLI uses), and `collect_base_layouts` sweeps every `.bse` under a root
-once - the source loader calls it on the merged tree extracted from `.big` archives, so a game
-loaded from archives carries its layouts (`game.base_layouts`) for the graph to use.
+Three consumption paths: `resolve_base_layout` reads a mod checkout's `bases/` folder on demand
+(what a mod overlay's CLI uses); `read_base_layouts` keeps every `.bse` under a root as bytes and
+parses one the first time it is asked for - the source loader calls it on the merged tree
+extracted from `.big` archives, so a game loaded from archives carries its layouts
+(`game.base_layouts`) for the graph to use; `collect_base_layouts` parses them all at once.
 """
 
 from __future__ import annotations
 
+import io
+import threading
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -67,15 +71,15 @@ def find_base_file(bases_dir: Path, base_name: str) -> Path | None:
     return None
 
 
-def _placed_templates(base_file: Path) -> list[str]:
-    """Distinct placed object template names in a `.bse`, in first-seen order. Returns empty when
-    sagemap is unavailable or the file has no object list."""
+def _placed_templates(data: bytes) -> list[str]:
+    """Distinct placed object template names in a `.bse`'s bytes, in first-seen order. Returns
+    empty when sagemap is unavailable or the file has no object list."""
     try:
-        from sage_map import parse_map_from_path  # noqa: PLC0415 - lazy: only for base layouts
+        from sage_map import parse_map  # noqa: PLC0415 - lazy: only for base layouts
     except ImportError:
         return []
     try:
-        raw = parse_map_from_path(str(base_file))
+        raw = parse_map(io.BytesIO(data))
     except Exception:  # noqa: BLE001 - a failure on one binary base must not abort the graph
         return []
     objects_list = getattr(raw, "objects_list", None)
@@ -94,9 +98,18 @@ def _placed_templates(base_file: Path) -> list[str]:
 def layout_from_file(game, base_file: Path, base_name: str) -> BaseLayout:
     """The `BaseLayout` for one `.bse` file: parse it and classify each distinct placed
     template against `game` by KindOf. Degrades to an empty layout (name only) when sagemap
-    is not installed or the file cannot be parsed."""
+    is not installed or the file cannot be read or parsed."""
+    try:
+        data = base_file.read_bytes()
+    except OSError:
+        return BaseLayout(name=base_name)
+    return layout_from_bytes(game, data, base_name)
+
+
+def layout_from_bytes(game, data: bytes, base_name: str) -> BaseLayout:
+    """`layout_from_file` for a `.bse` already read into memory."""
     layout = BaseLayout(name=base_name)
-    for template in _placed_templates(base_file):
+    for template in _placed_templates(data):
         if template in _IGNORE_TEMPLATES:
             continue
         obj = game.objects.get(template)
@@ -121,6 +134,49 @@ def resolve_base_layout(game, bases_dir: Path | None, base_name: str) -> BaseLay
     if base_file is None:
         return BaseLayout(name=base_name)
     return layout_from_file(game, base_file, base_name)
+
+
+class LazyBaseLayouts(Mapping[str, BaseLayout]):
+    """Base layouts keyed by lower-cased base name, each parsed from its bytes the first time
+    it is looked up and kept. Parsing a `.bse` takes most of a second of pure Python, so a
+    loader holding all of Edain's ~200 would block for minutes (and, holding the GIL, starve a
+    UI thread) for the handful one faction graph reads. Safe to read from several threads."""
+
+    def __init__(self, game, files: Mapping[str, tuple[str, bytes]]) -> None:
+        self._game = game
+        self._files = dict(files)  # key -> (base name, .bse bytes)
+        self._parsed: dict[str, BaseLayout] = {}
+        self._lock = threading.Lock()
+
+    def __getitem__(self, key: str) -> BaseLayout:
+        with self._lock:
+            layout = self._parsed.get(key)
+            if layout is None:
+                name, data = self._files[key]
+                layout = layout_from_bytes(self._game, data, name)
+                self._parsed[key] = layout
+            return layout
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._files)
+
+    def __len__(self) -> int:
+        return len(self._files)
+
+
+def read_base_layouts(game, root: Path) -> LazyBaseLayouts:
+    """Every base layout under `root`, keyed like `collect_base_layouts`, read as bytes now and
+    parsed on first lookup - what a loader attaches before its extracted tree is deleted."""
+    files: dict[str, tuple[str, bytes]] = {}
+    for path in sorted(root.rglob("*.bse")):
+        key = path.stem.casefold()
+        if key in files:
+            continue
+        try:
+            files[key] = (path.stem, path.read_bytes())
+        except OSError:
+            continue  # an unreadable file is a layout the graph will not find
+    return LazyBaseLayouts(game, files)
 
 
 def collect_base_layouts(game, root: Path) -> dict[str, BaseLayout]:

@@ -11,10 +11,18 @@ from pathlib import Path, PurePosixPath
 from sage_ini.model.game import Game
 from sage_ini.parser.blockparser import parse_file
 from sage_ini.parser.io import INI_SUFFIXES, read_text
-from sage_ini.paths import LOAD_SUFFIXES, STR_SUFFIX, ini_root, loadable_files, norm_key, root_files
+from sage_ini.paths import (
+    LOAD_SUFFIXES,
+    STR_SUFFIX,
+    ini_root,
+    is_map_path,
+    loadable_files,
+    norm_key,
+    root_files,
+)
 from sage_ini.strings import parse_str  # re-exported: the canonical .str parser
 from sage_utils.config import read_json, write_json
-from sage_utils.factiongraph.bases import collect_base_layouts
+from sage_utils.factiongraph.bases import read_base_layouts
 
 __all__ = [
     "big_entry_basename",
@@ -162,22 +170,23 @@ def merge_shadowed(
 
 
 def load_sources(
-    sources: list[tuple[str, str]], progress=None, *, bases: bool = True
+    sources: list[tuple[str, str]], progress=None, *, bases: bool = True, maps: bool = False
 ) -> tuple[Game, list[str]]:
     """Build the merged folder (extracting any .big) and load it into a Game, so the
     root/include machinery can resolve `#include`s across all sources; the temp tree
     is removed afterwards. `progress`, if given, gets status strings as work proceeds.
 
-    Base layouts (`bases/*.bse`) are carried along and resolved once the game is built,
-    attached as `game.base_layouts` - the faction graph reads them to decompose a plot
-    flag's castle/camp base into its citadel and foundations (needs sagemap; without it
-    the table is simply empty).
+    Base layouts (`bases/*.bse`) are carried along and attached as `game.base_layouts` - the
+    faction graph reads them to decompose a plot flag's castle/camp base into its citadel and
+    foundations (needs sagemap; without it each layout is empty). Only their bytes are read
+    here: parsing a `.bse` takes most of a second, so each is parsed the first time a layout
+    is looked up (`LazyBaseLayouts`). A front end that never reads `game.base_layouts` may
+    pass `bases=False` to leave the `.bse` files out of the merged tree.
 
-    **`bases=False` is not a minor saving.** Each `.bse` is a binary map parsed in full to
-    read its object list, and Edain ships 480 of them at roughly 0.7s apiece - so the sweep
-    alone is over five minutes, several times the rest of the load. A front end that never
-    reads `game.base_layouts` should pass False: the `.bse` files are then left out of the
-    merged tree as well, since copying them only to ignore them buys nothing."""
+    A map's own `map.ini` and `map.str` (anything beneath a `maps/` folder) are left out, as
+    the engine reads them only for that map: one redefines a PlayerTemplate or an object with
+    the few fields the map changes, which would replace the whole game's definition. `maps=True`
+    loads them into the game too, for a caller resolving map-only objects across many maps."""
     game = Game()
     workdir = Path(tempfile.mkdtemp(prefix="sage_sources_"))
     suffixes = GAME_SUFFIXES if bases else LOAD_SUFFIXES
@@ -188,6 +197,8 @@ def load_sources(
             progress("Parsing game data…")
         layers = (ini_root(merged),)
         for path in root_files(merged):
+            if not maps and is_map_path(path, merged):
+                continue
             try:
                 game.load_document(
                     parse_file(path, resolve_includes=True, include_layers=layers).document
@@ -198,6 +209,8 @@ def load_sources(
         if progress is not None:
             progress("Loading string tables…")
         for str_path in merged.rglob("*" + STR_SUFFIX):
+            if not maps and is_map_path(str_path, merged):
+                continue
             try:
                 game.strings.update(parse_str(read_text(str_path)))
             except Exception:  # noqa: BLE001
@@ -208,7 +221,7 @@ def load_sources(
         if bases:
             if progress is not None:
                 progress("Reading base layouts…")
-            game.base_layouts = collect_base_layouts(game, merged)
+            game.base_layouts = read_base_layouts(game, merged)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 

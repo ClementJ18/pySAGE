@@ -24,6 +24,8 @@ a = Analysis(
     datas=[
         (os.path.join(ROOT, 'sage_ui', 'icon.ico'), '.'),
         (os.path.join(ROOT, 'sage_utils', 'assets', 'background.png'), 'assets'),  # parchment behind portraits
+        (os.path.join(ROOT, 'sage_utils', 'assets', 'active_overlay.png'), 'assets'),  # ability frames
+        (os.path.join(ROOT, 'sage_utils', 'assets', 'passive_overlay.png'), 'assets'),
     ] + THEME_GLYPHS,
     hiddenimports=[],
     hookspath=[],

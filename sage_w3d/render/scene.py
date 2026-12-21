@@ -100,6 +100,20 @@ class DirectoryResolver:
                 return parse_w3d_from_path(path)
         return None
 
+    def find_files(self, stem_prefix: str, suffix: str) -> list[Path]:
+        """Every indexed file whose lowercase stem starts with `stem_prefix` and whose suffix is
+        `suffix` (both case-insensitive), sorted by stem: a skeleton's animation files share
+        its stem's prefix (`muatktroll_skl` and `muatktroll_atka`)."""
+        prefix = stem_prefix.lower()
+        wanted = suffix.lower()
+        return [
+            path
+            for stem in sorted(self._by_stem)
+            if stem.startswith(prefix)
+            for path in self._by_stem[stem]
+            if path.suffix.lower() == wanted
+        ]
+
     def find_texture(self, name: str) -> bytes | None:
         stem = Path(name).stem.lower()
         requested_ext = Path(name).suffix.lower()

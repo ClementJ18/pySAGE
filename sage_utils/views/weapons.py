@@ -230,6 +230,8 @@ def weapon_set_view(weapon_set, active_upgrades=frozenset()) -> list[dict]:
     weapons = []
     for entry in safe(lambda: weapon_set.Weapon, []) or []:
         slot, weapon = entry
+        if weapon is None:  # `Weapon = PRIMARY None` empties the slot
+            continue
         weapons.append(
             {
                 "slot": getattr(slot, "name", str(slot)),

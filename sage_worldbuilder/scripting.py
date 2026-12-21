@@ -96,13 +96,20 @@ ScriptItem = Script | ScriptGroup
 
 
 def new_script(name: str) -> Script:
+    """A script that runs once: deactivated upon success, `CONDITION_TRUE` as its condition and
+    `NO_OP` as its action if true."""
+    condition = template_named(TemplateKind.CONDITION, "CONDITION_TRUE")
+    action = template_named(TemplateKind.ACTION, "NO_OP")
+    or_condition = new_or_condition()
+    if condition is not None:
+        or_condition.conditions.append(new_item(condition))
     return Script(
         name=name,
         comment="",
         conditions_comment="",
         actions_comment="",
         is_active=True,
-        deactivate_upon_success=False,
+        deactivate_upon_success=True,
         active_in_easy=True,
         active_in_medium=True,
         active_in_hard=True,
@@ -118,7 +125,8 @@ def new_script(name: str) -> Script:
         sequential_target_type=True,
         sequential_target_name="",
         unknown=_SCRIPT_UNKNOWN,
-        or_conditions=[new_or_condition()],
+        or_conditions=[or_condition],
+        actions_if_true=[new_item(action)] if action is not None else [],
     )
 
 

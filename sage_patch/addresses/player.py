@@ -285,6 +285,17 @@ __all__ = [
     "SPECIAL_POWER_NOTIFY_TRIGGERED_AND_PLAY_INITIATE_AUDIO",
     "SPECIAL_POWER_READY_FRAME",
     "SPECIAL_POWER_START_POWER_RECHARGE",
+    "OBJECT_REFRESH_SPECIAL_POWERS",
+    "SPECIAL_POWER_REFRESH_SLOT",
+    "SPECIAL_ABILITY_REFRESH",
+    "SPECIAL_ABILITY_REFRESH_BYTES",
+    "SPECIAL_POWER_UPDATE_BEHAVIOR_VTABLE",
+    "SPECIAL_POWER_UPDATE_BEHAVIOR_VTABLE_DEFLECT",
+    "BEHAVIOR_MODULE_EMPTY_VIRTUAL",
+    "SPECIAL_POWER_UPDATE_READY_FRAME",
+    "SPECIAL_POWER_UPDATE_PAUSE_COUNT",
+    "SPECIAL_POWER_TEMPLATE_SHARED_SYNCED_TIMER",
+    "OBJECT_STATUS_SPECIAL_ABILITY_PACKING_UNPACKING_OR_USING",
     "SPECIAL_POWER_START_RECHARGE",
     "SPECIAL_POWER_STORE_FIND_TEMPLATE",
     "SPECIAL_POWER_TEMPLATE_COPY_TAIL",
@@ -965,6 +976,39 @@ SPECIAL_POWER_STORE_FIND_TEMPLATE = 0x0069C146
 # interface `+0x08` and the length of the cooldown that produced it at `+0x04`
 # (`docs/recharge-rescale.md` section 1).
 SPECIAL_POWER_START_POWER_RECHARGE = 0x00896E31
+# `Object::refreshSpecialPowers()`, `__thiscall`, plain `ret`: walks the module array at
+# `Object+0x24C` and calls `BehaviorModuleInterface` slot `SPECIAL_POWER_REFRESH_SLOT` on each
+# module. Its one caller is `SpecialPowerTimerRefreshSpecialPower`'s per-victim override
+# (`0x008C7B26`, the call at `0x008C7B3B`).
+OBJECT_REFRESH_SPECIAL_POWERS = 0x0068BDF9
+SPECIAL_POWER_REFRESH_SLOT = 0xB0
+# `SpecialAbilityUpdate`'s refresh, reached from that slot through the `-0x0C` thunk `0x006519C2`
+# with `ecx` the module: writes the current frame to the ready frame (module `+0x18`) unless the
+# recharge is paused (module `+0x1C`), the module's byte `+0x28` is set, the owner has
+# `OBJECT_STATUS_SPECIAL_ABILITY_PACKING_UNPACKING_OR_USING`, or the power is
+# `SharedSyncedTimer`.
+SPECIAL_ABILITY_REFRESH = 0x00896F99
+SPECIAL_ABILITY_REFRESH_BYTES = bytes.fromhex(
+    "568bf18d4e108b01ff500c84c0752f384628752a8b4e086a46e8356ebbff84c0751c"
+    "8b46048b4808e8761ddfff80785900750ba12c41de008b40408946185ec3"
+)
+# The `BehaviorModuleInterface` vtable (module `+0x0C`) of the second special-power layout:
+# `SpecialPowerUpdateModule` and the classes that override none of its interface methods -
+# `WeaponModeSpecialPowerUpdate`, `SiegeDeploySpecialPower`, `SiegeDeployHordeSpecialPower`.
+# `DeflectSpecialPower` has its own, `..._DEFLECT`. Both leave `SPECIAL_POWER_REFRESH_SLOT` at
+# `BEHAVIOR_MODULE_EMPTY_VIRTUAL`, so a timer refresh never reaches these powers.
+SPECIAL_POWER_UPDATE_BEHAVIOR_VTABLE = 0x00C87478
+SPECIAL_POWER_UPDATE_BEHAVIOR_VTABLE_DEFLECT = 0x00C74650
+# A bare `ret`, shared by every void, argument-less virtual nobody overrides.
+BEHAVIOR_MODULE_EMPTY_VIRTUAL = 0x0063F3BF
+# The second layout's recharge fields, as module offsets (its special-power interface is at
+# `+0x24`; `docs/description-timers.md` section 3.1.1): ready frame and pause count.
+SPECIAL_POWER_UPDATE_READY_FRAME = 0x28
+SPECIAL_POWER_UPDATE_PAUSE_COUNT = 0x2C
+# `SpecialPowerTemplate::SharedSyncedTimer`, a byte. Such a power's clock lives on the `Player`.
+SPECIAL_POWER_TEMPLATE_SHARED_SYNCED_TIMER = 0x59
+# `ObjectStatus` bit 70.
+OBJECT_STATUS_SPECIAL_ABILITY_PACKING_UNPACKING_OR_USING = 70
 # The porter's upgrade delivery - `GiveUpgradeUpdate`, both its targeted (`SPECIAL_GIVE_UPGRADE`)
 # and its auto-deliver (`SPECIAL_GIVE_UPGRADE_NEAREST`) form. Derived in `docs/give-upgrade-all.md`,
 # which is also where the one-upgrade-per-porter limit these describe is laid out.

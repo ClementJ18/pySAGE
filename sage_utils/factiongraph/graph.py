@@ -25,6 +25,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from sage_ini.model.behaviors import CastleBehavior
+from sage_ini.model.inheritance import inherited_modules
 from sage_ini.model.state import (
     build_variations,
     find_body,
@@ -184,8 +185,8 @@ def _unpack_rows(game, module) -> list[tuple[str, str, float | None]]:
 
 
 def _castle_module(obj):
-    """The object's own CastleBehavior module, or None."""
-    return next((m for m in getattr(obj, "modules", ()) if isinstance(m, CastleBehavior)), None)
+    """The CastleBehavior module the object runs (own or inherited), or None."""
+    return next((m for m in inherited_modules(obj) if isinstance(m, CastleBehavior)), None)
 
 
 def plot_flags(game, side: str) -> list[str]:
@@ -349,11 +350,17 @@ class _Builder:
     def walk(self, seeds: dict[str, StructureRole]) -> None:
         """Breadth-first over the seed structures; `UNIT_BUILD` structure targets extend the walk
         as foundation buildings. `seeds` maps a structure name to its role; discovered structures
-        default to FOUNDATION_BUILDING."""
-        queue: list[tuple[str, StructureRole]] = list(seeds.items())
+        default to FOUNDATION_BUILDING. A structure reached through a construct button records
+        that button as one of its `producers`, also when it was already walked."""
+        queue: list[tuple[str, StructureRole, Producer | None]] = [
+            (name, role, None) for name, role in seeds.items()
+        ]
         while queue:
-            name, role = queue.pop(0)
-            if name in self.structures:
+            name, role, producer = queue.pop(0)
+            known = self.structures.get(name)
+            if known is not None:
+                if producer is not None and producer not in known.producers:
+                    known.producers.append(producer)
                 continue
             obj = self.game.objects.get(name)
             if obj is None:
@@ -368,6 +375,8 @@ class _Builder:
                 description=_describe(self.game, obj),
                 profile=build_profile(self.game, stats_obj, self.faction_upgrades),
             )
+            if producer is not None:
+                structure.producers.append(producer)
             self.structures[name] = structure
             self._resolve_structure(obj, structure, queue)
 
@@ -400,14 +409,14 @@ class _Builder:
                 return
             producer = Producer(structure.name, button_name, shortcut)
             if has_kindof(target, "STRUCTURE"):
-                queue.append((target.name, StructureRole.FOUNDATION_BUILDING))
+                queue.append((target.name, StructureRole.FOUNDATION_BUILDING, producer))
             else:
                 structure.trains_units.append(target.name)
                 self._add_unit(target, producer)
                 # A trained builder (vanilla porter/worker) is how a plotless faction erects
                 # its base: enqueue the structures its own construct buttons build.
                 for built in builder_targets(self.game, target, self.faction_upgrades):
-                    queue.append((built, StructureRole.STANDALONE))
+                    queue.append((built, StructureRole.STANDALONE, None))
         elif command in _UPGRADE_COMMANDS:
             upgrade = safe(lambda: button.Upgrade)
             if upgrade is not None:

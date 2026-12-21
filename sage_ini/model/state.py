@@ -22,6 +22,7 @@ from sage_ini.model.behaviors import (
     WeaponSetUpgrade,
 )
 from sage_ini.model.enums import ModifierType
+from sage_ini.model.inheritance import inherited_modules
 from sage_ini.model.types import eval_number, to_number
 from sage_ini.parser.ast import Attribute, Block
 
@@ -206,10 +207,9 @@ def _upgrade_flags(obj, active_upgrades, behavior, flag_field, default=()) -> se
     """Union the flag set contributed by each active upgrade behavior of a type;
     a behavior whose `flag_field` is empty contributes `default` (engine default)."""
     flags: set[str] = set()
-    for owner in _climb(obj):
-        for module in owner.modules:
-            if isinstance(module, behavior) and _is_active(module, active_upgrades):
-                flags |= _flags(module._fields.get(flag_field)) or set(default)
+    for module in inherited_modules(obj):
+        if isinstance(module, behavior) and _is_active(module, active_upgrades):
+            flags |= _flags(module._fields.get(flag_field)) or set(default)
     return flags
 
 
@@ -249,12 +249,11 @@ def active_locomotor_condition(obj, active_upgrades: set[str], conditions=frozen
     ):
         return LOCOMOTOR_MOUNTED
     upgraded = False
-    for owner in _climb(obj):
-        for module in owner.modules:
-            if isinstance(module, LocomotorSetUpgrade) and _is_active(module, active_upgrades):
-                if _is_truthy(module._fields.get("KillLocomotorUpgrade")):
-                    return LOCOMOTOR_NORMAL
-                upgraded = True
+    for module in inherited_modules(obj):
+        if isinstance(module, LocomotorSetUpgrade) and _is_active(module, active_upgrades):
+            if _is_truthy(module._fields.get("KillLocomotorUpgrade")):
+                return LOCOMOTOR_NORMAL
+            upgraded = True
     return LOCOMOTOR_UPGRADED if upgraded else LOCOMOTOR_NORMAL
 
 
@@ -300,14 +299,13 @@ def active_command_set_name(obj, active_upgrades: set[str], conditions=frozenset
     defines no command set."""
     name = _own_field(obj, "CommandSet")
     monitored = None
-    for owner in _climb(obj):
-        for module in owner.modules:
-            if isinstance(module, CommandSetUpgrade) and _is_active(module, active_upgrades):
-                raw = module._fields.get("CommandSet")
-                if raw is not None:
-                    name = raw[-1] if isinstance(raw, list) else raw
-            elif isinstance(module, MonitorConditionUpdate) and monitored is None:
-                monitored = _monitor_command_set(module, set(conditions))
+    for module in inherited_modules(obj):
+        if isinstance(module, CommandSetUpgrade) and _is_active(module, active_upgrades):
+            raw = module._fields.get("CommandSet")
+            if raw is not None:
+                name = raw[-1] if isinstance(raw, list) else raw
+        elif isinstance(module, MonitorConditionUpdate) and monitored is None:
+            monitored = _monitor_command_set(module, set(conditions))
     return monitored or name
 
 
@@ -330,14 +328,13 @@ def command_set_names(obj) -> list[str]:
     base = _own_field(obj, "CommandSet")
     if base is not None:
         names.append(base)
-    for owner in _climb(obj):
-        for module in owner.modules:
-            if isinstance(module, CommandSetUpgrade):
-                raw = module._fields.get("CommandSet")
-                if raw is not None:
-                    name = raw[-1] if isinstance(raw, list) else raw
-                    if name not in names:
-                        names.append(name)
+    for module in inherited_modules(obj):
+        if isinstance(module, CommandSetUpgrade):
+            raw = module._fields.get("CommandSet")
+            if raw is not None:
+                name = raw[-1] if isinstance(raw, list) else raw
+                if name not in names:
+                    names.append(name)
     return names
 
 
@@ -365,12 +362,11 @@ def horde_members(obj) -> list[str]:
     """The distinct member object names `obj` fields through its horde-contain modules, in
     first-seen order (empty for a non-horde). A horde's combat stats live on these members."""
     members: list[str] = []
-    for owner in _climb(obj):
-        for module in owner.modules:
-            if isinstance(module, ContainBehavior):
-                for name in payload_members(module):
-                    if name not in members:
-                        members.append(name)
+    for module in inherited_modules(obj):
+        if isinstance(module, ContainBehavior):
+            for name in payload_members(module):
+                if name not in members:
+                    members.append(name)
     return members
 
 
@@ -396,13 +392,11 @@ def hordes_containing(game, member_name: str) -> list:
         return []
     hordes = []
     for obj in game.tables.get("objects", {}).values():
-        for owner in _climb(obj):
-            if any(
-                isinstance(module, ContainBehavior) and member_name in payload_members(module)
-                for module in owner.modules
-            ):
-                hordes.append(obj)
-                break
+        if any(
+            isinstance(module, ContainBehavior) and member_name in payload_members(module)
+            for module in inherited_modules(obj)
+        ):
+            hordes.append(obj)
     return hordes
 
 
@@ -427,10 +421,9 @@ def _number_attr(obj, name: str):
 
 
 def _find_body(obj):
-    for owner in _climb(obj):
-        for module in owner.modules:
-            if isinstance(module, Body):
-                return module
+    for module in inherited_modules(obj):
+        if isinstance(module, Body):
+            return module
     return None
 
 
@@ -449,14 +442,13 @@ def build_variations(obj) -> list[str]:
 def active_modifier_lists(obj, active_upgrades: set[str]) -> list:
     """ModifierLists granted by AttributeModifierUpgrades active under the upgrades."""
     lists = []
-    for owner in _climb(obj):
-        for module in owner.modules:
-            if isinstance(module, AttributeModifierUpgrade) and _is_active(module, active_upgrades):
-                raw = module._fields.get("AttributeModifier")
-                name = raw[-1] if isinstance(raw, list) else raw
-                modifier_list = module._game.tables.get("modifiers", {}).get(name)
-                if modifier_list is not None:
-                    lists.append(modifier_list)
+    for module in inherited_modules(obj):
+        if isinstance(module, AttributeModifierUpgrade) and _is_active(module, active_upgrades):
+            raw = module._fields.get("AttributeModifier")
+            name = raw[-1] if isinstance(raw, list) else raw
+            modifier_list = module._game.tables.get("modifiers", {}).get(name)
+            if modifier_list is not None:
+                lists.append(modifier_list)
     return lists
 
 
@@ -492,24 +484,30 @@ def economy_level_upgrades(obj) -> list[str]:
     level_triggers: set[str] = set()  # upgrades that grant a level (a LevelUpUpgrade trigger)
     cap: int | None = None  # the highest LevelCap, the building's level ceiling
     names: list[str] = []  # upgrades whose AttributeModifierUpgrade carries the per-level stats
-    for owner in _climb(obj):
-        for module in owner.modules:
-            if isinstance(module, LevelUpUpgrade):
-                level_triggers.update(_tokens(module._fields.get("TriggeredBy")))
-                module_cap = _module_int(getattr(module, "_game", None), module, "LevelCap", None)
-                if module_cap is not None:
-                    cap = module_cap if cap is None else max(cap, module_cap)
-                continue
-            if not isinstance(module, AttributeModifierUpgrade):
-                continue
-            modifier_list = _attribute_modifier_list(module)
-            if modifier_list is None:
-                continue
-            keys = {entry.Type.name for _ml, entry in _iter_modifiers([modifier_list])}
-            if keys & LEVEL_MODIFIER_KEYS:
-                triggers = _tokens(module._fields.get("TriggeredBy"))
-                if triggers and triggers[0] not in names:
-                    names.append(triggers[0])
+    for module in inherited_modules(obj):
+        if isinstance(module, LevelUpUpgrade):
+            level_triggers.update(_tokens(module._fields.get("TriggeredBy")))
+            module_cap = _module_int(getattr(module, "_game", None), module, "LevelCap", None)
+            if module_cap is not None:
+                cap = module_cap if cap is None else max(cap, module_cap)
+            continue
+        if not isinstance(module, AttributeModifierUpgrade):
+            continue
+        modifier_list = _attribute_modifier_list(module)
+        if modifier_list is None:
+            continue
+        keys = {entry.Type.name for _ml, entry in _iter_modifiers([modifier_list])}
+        if keys & LEVEL_MODIFIER_KEYS:
+            triggers = _tokens(module._fields.get("TriggeredBy"))
+            if triggers and triggers[0] not in names:
+                names.append(triggers[0])
+    # A level may be granted at one remove: an `ObjectCreationUpgrade` turns the economy upgrade
+    # into the `GrantUpgrade` the `LevelUpUpgrade` waits for (Edain's Gondor Blacksmith).
+    for module in inherited_modules(obj):
+        if type(module).__name__ != "ObjectCreationUpgrade":
+            continue
+        if set(_tokens(module._fields.get("GrantUpgrade"))) & level_triggers:
+            level_triggers.update(_tokens(module._fields.get("TriggeredBy")))
     ordered = [name for name in names if name in level_triggers]
     if cap is not None:
         ordered = ordered[: max(cap - 1, 0)]  # base is level 1, +1 per upgrade, ceiling LevelCap
@@ -676,12 +674,11 @@ def level_up_trigger_upgrades(obj) -> list[str]:
     """The upgrade names that trigger a `LevelUpUpgrade` on `obj` or its parents (acquiring one
     raises veterancy rank), surfaced as toggles. First-seen order, de-duplicated."""
     names: list[str] = []
-    for owner in _climb(obj):
-        for module in owner.modules:
-            if isinstance(module, LevelUpUpgrade):
-                for name in _tokens(module._fields.get("TriggeredBy")):
-                    if name not in names:
-                        names.append(name)
+    for module in inherited_modules(obj):
+        if isinstance(module, LevelUpUpgrade):
+            for name in _tokens(module._fields.get("TriggeredBy")):
+                if name not in names:
+                    names.append(name)
     return names
 
 
@@ -691,13 +688,12 @@ def level_up_rank_floor(obj, active_upgrades: set[str], base_rank):
     returned unchanged when none is active."""
     game = getattr(obj, "_game", None)
     rank = base_rank
-    for owner in _climb(obj):
-        for module in owner.modules:
-            if isinstance(module, LevelUpUpgrade) and _is_active(module, active_upgrades):
-                rank += _module_int(game, module, "LevelsToGain", 0)
-                cap = _module_int(game, module, "LevelCap", None)
-                if cap is not None:
-                    rank = min(rank, cap)
+    for module in inherited_modules(obj):
+        if isinstance(module, LevelUpUpgrade) and _is_active(module, active_upgrades):
+            rank += _module_int(game, module, "LevelsToGain", 0)
+            cap = _module_int(game, module, "LevelCap", None)
+            if cap is not None:
+                rank = min(rank, cap)
     return rank
 
 

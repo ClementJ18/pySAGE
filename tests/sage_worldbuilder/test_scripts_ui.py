@@ -68,11 +68,7 @@ def entry(kind: TemplateKind, name: str):
 
 def scripted_document() -> MapDocument:
     map = Map()
-    script = new_script("Intro")
-    script.or_conditions[0].conditions.append(
-        new_item(entry(TemplateKind.CONDITION, "CONDITION_TRUE"))
-    )
-    script.actions_if_true.append(new_item(entry(TemplateKind.ACTION, "NO_OP")))
+    script = new_script("Intro")  # True -> Null operation
     group = new_group("Act One")
     group.items.append(script)
     map.player_scripts_list = PlayerScriptsList(

@@ -1,6 +1,8 @@
 """The primitives every view module builds on: the `safe` degradation guard, raw-field
 readers, generic model traversal, and the tiny display formatters."""
 
+from sage_ini.model.inheritance import inherited_modules
+
 __all__ = [
     "all_modules",
     "find_behavior",
@@ -30,22 +32,15 @@ def upgrade_names(raw) -> list[str]:
 
 
 def all_modules(obj):
-    """Every behavior module on `obj` and the templates it inherits from."""
-    owner = obj
-    while owner is not None:
-        yield from getattr(owner, "modules", ())
-        owner = getattr(owner, "parent", None)
+    """The behavior modules `obj` runs, its own first, then those it inherits: a module a
+    `ChildObject` removes, replaces or redeclares under the same tag is left out
+    (`sage_ini.model.inheritance`)."""
+    yield from inherited_modules(obj)
 
 
 def find_behavior(obj, behavior_type):
-    """The first module of `behavior_type` on `obj` or a template it inherits from."""
-    owner = obj
-    while owner is not None:
-        for module in getattr(owner, "modules", ()):
-            if isinstance(module, behavior_type):
-                return module
-        owner = getattr(owner, "parent", None)
-    return None
+    """The first module of `behavior_type` `obj` runs (`all_modules`), or None."""
+    return next((m for m in inherited_modules(obj) if isinstance(m, behavior_type)), None)
 
 
 def percent(value) -> str:

@@ -20,6 +20,7 @@ from sage_utils.views.base import (
     upgrade_names,
 )
 from sage_utils.views.buttons import (
+    button_overlay_kind,
     command_button_images,
     command_button_view,
     command_buttons_view,
@@ -126,6 +127,7 @@ __all__ = [
     "builder_index",
     "builders_of",
     "building_faction",
+    "button_overlay_kind",
     "button_unlock",
     "clean_text",
     "clip_reload_time",

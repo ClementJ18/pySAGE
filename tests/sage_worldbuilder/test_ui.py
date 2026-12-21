@@ -285,7 +285,8 @@ def test_open_edit_undo_redo_save(window, folders, qapp):
     edit(window)
     assert window.isWindowModified()
     assert window.undo_action.isEnabled()
-    assert window.undo_action.text() == "&Undo Set value"
+    assert window.undo_action.text() == "&Undo"
+    assert window.undo_action.toolTip() == "Undo Set value"
 
     window.undo_action.trigger()
     assert not window.isWindowModified()

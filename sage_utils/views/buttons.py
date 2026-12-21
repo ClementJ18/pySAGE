@@ -2,6 +2,7 @@
 a set's slots in order, and the croppable `MappedImage`s behind portraits and icons."""
 
 from sage_ini.model.data_blocks import MappedImage
+from sage_ini.model.enums import Options
 from sage_ini.model.state import horde_member_object
 from sage_utils.views.base import safe, upgrade_names
 from sage_utils.views.text import display_name, localize
@@ -143,11 +144,22 @@ def portrait_mapped_images(obj) -> list:
     return []
 
 
+def button_overlay_kind(button) -> str | None:
+    """The ability frame an icon for `button` takes: `"passive"` for a non-pressable button
+    (a display-only aura, flagged `NONPRESSABLE`), `"active"` for any other button, None when
+    there is no button."""
+    if button is None:
+        return None
+    options = safe(lambda: button.Options) or ()
+    return "passive" if Options.NONPRESSABLE in options else "active"
+
+
 def command_button_images(game, command_set) -> list[dict]:
     """Each button of a CommandSet paired with its `ButtonImage`(s), in slot order, for
-    the extract-image tool. Every slot yields `{name, text, image, image_names}`: `image`
-    is the resolved `MappedImage` list (empty when unloaded/unresolved) and `image_names`
-    the button's image name(s) resolved or not."""
+    the extract-image tool. Every slot yields `{name, text, image, image_names, overlay}`:
+    `image` is the resolved `MappedImage` list (empty when unloaded/unresolved),
+    `image_names` the button's image name(s) resolved or not, and `overlay` its ability
+    frame kind (see `button_overlay_kind`)."""
     table = game.commandbuttons
     entries = []
     for _slot, name in _command_set_slots(command_set):
@@ -160,6 +172,7 @@ def command_button_images(game, command_set) -> list[dict]:
                 "text": text or name,
                 "image": _mapped_images(image),
                 "image_names": _image_names(image),
+                "overlay": button_overlay_kind(button),
             }
         )
     return entries
@@ -171,15 +184,25 @@ def flatten_button_images(entries) -> list[dict]:
     when there is more than one. A button with no resolved image becomes a single row with
     `image` None, named after its `ButtonImage` if it has one, else the button itself. Each
     row keeps its originating `button` (the command button's name) so callers can look the
-    button back up (e.g. to scaffold its ability template)."""
+    button back up (e.g. to scaffold its ability template), and the entry's `overlay` kind
+    (None for entries that are not command buttons)."""
     rows: list[dict] = []
     for entry in entries:
         button = entry["name"]
+        overlay = entry.get("overlay")
         images = entry["image"]
         if not images:
             image_names = entry.get("image_names") or []
             name = image_names[0] if image_names else entry["name"]
-            rows.append({"name": name, "text": entry["text"], "image": None, "button": button})
+            rows.append(
+                {
+                    "name": name,
+                    "text": entry["text"],
+                    "image": None,
+                    "button": button,
+                    "overlay": overlay,
+                }
+            )
             continue
         multiple = len(images) > 1
         for index, image in enumerate(images, 1):
@@ -189,6 +212,7 @@ def flatten_button_images(entries) -> list[dict]:
                     "text": f"{entry['text']} ({index})" if multiple else entry["text"],
                     "image": image,
                     "button": button,
+                    "overlay": overlay,
                 }
             )
     return rows

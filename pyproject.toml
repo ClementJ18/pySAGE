@@ -59,6 +59,7 @@ sage-lint-ui = "sage_lint.ui.app:main"
 sage-asset-ui = "sage_asset.ui.app:main"
 sage-cah-ui = "sage_cah.ui.app:main"
 sage-worldbuilder = "sage_worldbuilder.ui.app:main"
+sage-w3d-viewer = "sage_w3d.viewer.app:main"
 
 [project.optional-dependencies]
 ui = [

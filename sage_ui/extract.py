@@ -1,8 +1,9 @@
 """The Extract Images dialog: crop a command set's button icons out of textures.
 
 Seeded with a unit's active command set buttons; the user loads image sources, previews
-a button's cropped icon and saves one or all. An optional toggle overlays the crop on the
-parchment portrait background. The Qt wrapper around the headless `sage_utils.textures`.
+a button's cropped icon and saves one or all. Optional toggles frame a command-button icon
+with its active/passive ability overlay (as the wiki's icons are), or center the crop on
+the parchment portrait background. The Qt wrapper around the headless `sage_utils.textures`.
 """
 
 from pathlib import Path
@@ -23,9 +24,11 @@ from PyQt6.QtWidgets import (
 
 from sage_utils.textures import (
     TextureSource,
+    ability_overlay,
     composite_on_background,
     crop_mapped_image,
     default_background,
+    frame_icon,
 )
 from sage_utils.views import flatten_button_images
 from sage_utils.widgets import CopyableLabel as QLabel
@@ -109,8 +112,19 @@ class ExtractImageDialog(QDialog):
             else "No background image is bundled"
         )
         self.overlay_button.setEnabled(self._background is not None)
-        self.overlay_button.toggled.connect(self._refresh_preview)
+        self.overlay_button.toggled.connect(self._on_background_toggled)
         actions.addWidget(self.overlay_button)
+        has_frames = ability_overlay("active") is not None
+        self.frame_button = QPushButton("Ability frame")
+        self.frame_button.setCheckable(True)
+        self.frame_button.setToolTip(
+            "Frame command-button icons with the active / passive ability overlay"
+            if has_frames
+            else "No ability overlay is bundled"
+        )
+        self.frame_button.setEnabled(has_frames)
+        self.frame_button.toggled.connect(self._on_frame_toggled)
+        actions.addWidget(self.frame_button)
         actions.addStretch(1)
         self.save_one_button = QPushButton("Save image…")
         self.save_one_button.setToolTip("Save the selected button's icon as a PNG")
@@ -171,7 +185,7 @@ class ExtractImageDialog(QDialog):
             texture = getattr(entry["image"], "Texture", "?")
             self._set_preview_message(f"Texture not found in the sources:\n{texture}")
             return
-        picture = self._compose(picture)
+        picture = self._compose(picture, entry)
         pixmap = pil_to_pixmap(picture)
         # Scale down to fit the preview box, but never upscale a small icon past 2x.
         target = min(self.preview.width(), self.preview.height(), picture.width * 2)
@@ -185,9 +199,24 @@ class ExtractImageDialog(QDialog):
         self.preview.setText("")
         self.preview.setPixmap(pixmap)
 
-    def _compose(self, picture: Image.Image) -> Image.Image:
-        """The crop overlaid on the parchment background when the overlay is on, else as-is.
-        Honoured by both the preview and the save actions so a saved PNG matches the preview."""
+    def _on_background_toggled(self, checked: bool) -> None:
+        if checked:  # the frame and the parchment are alternatives
+            self.frame_button.setChecked(False)
+        self._refresh_preview()
+
+    def _on_frame_toggled(self, checked: bool) -> None:
+        if checked:
+            self.overlay_button.setChecked(False)
+        self._refresh_preview()
+
+    def _compose(self, picture: Image.Image, entry: dict) -> Image.Image:
+        """The crop as the toggles ask: framed with the entry's ability overlay (command
+        buttons only; the portrait and object button stay bare), or centered on the parchment
+        background, else as-is. Honoured by both the preview and the save actions so a saved
+        PNG matches the preview."""
+        if self.frame_button.isChecked():
+            overlay = ability_overlay(entry.get("overlay"))
+            return frame_icon(picture, overlay) if overlay is not None else picture
         if self.overlay_button.isChecked() and self._background is not None:
             return composite_on_background(picture, self._background)
         return picture
@@ -217,7 +246,7 @@ class ExtractImageDialog(QDialog):
         )
         if not path:
             return
-        self._compose(picture).save(path)
+        self._compose(picture, entry).save(path)
         self.status.setText(f"Saved {Path(path).name}.")
 
     def _save_all(self) -> None:
@@ -234,7 +263,7 @@ class ExtractImageDialog(QDialog):
             if picture is None:
                 missing.append(entry["text"])
                 continue
-            self._compose(picture).save(str(Path(folder) / f"{entry['name']}.png"))
+            self._compose(picture, entry).save(str(Path(folder) / f"{entry['name']}.png"))
             saved += 1
         message = f"Saved {saved} icon(s) to {folder}."
         if missing:

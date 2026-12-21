@@ -4512,8 +4512,8 @@ class MainWindow(QMainWindow):
         self.repeat_action.setEnabled(idle and stack is not None and stack.can_undo)
         undo_label = stack.undo_label if stack is not None else None
         redo_label = stack.redo_label if stack is not None else None
-        self.undo_action.setText(f"&Undo {undo_label}" if undo_label else "&Undo")
-        self.redo_action.setText(f"&Redo {redo_label}" if redo_label else "&Redo")
+        self.undo_action.setToolTip(f"Undo {undo_label}" if undo_label else "Undo")
+        self.redo_action.setToolTip(f"Redo {redo_label}" if redo_label else "Redo")
         self.reload_game_action.setEnabled(idle and self.context is not None)
         self.game_settings_action.setEnabled(idle)
         self.load_mod_action.setEnabled(idle)

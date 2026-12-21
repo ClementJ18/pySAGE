@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 import sage_ini.model.definitions  # noqa: F401  (register classes)
+import sage_utils.factiongraph.bases as bases_module
 from sage_ini.model.game import Game
 from sage_ini.model.state import UnitState, has_kindof
 from sage_ini.parser.blockparser import parse
@@ -12,6 +13,7 @@ from sage_ini.parser.io import ASSET_SUFFIXES, MAP_SUFFIXES
 from sage_ini.suggest import closest_names
 from sage_utils.config import user_config_dir
 from sage_utils.factiongraph import (
+    Producer,
     StructureRole,
     build_faction_graph,
     find_faction,
@@ -43,6 +45,7 @@ from sage_utils.views import (
     effective_health,
     effective_health_against,
     filter_signature,
+    flatten_button_images,
     modifier_duration,
     modifier_view,
     mounted_template,
@@ -184,6 +187,26 @@ def test_load_sources_parses_objects_and_strings(tmp_path: Path):
     assert game.strings["OBJECT:Fighter"] == "Soldier"
 
 
+def test_load_sources_leaves_map_inis_out(tmp_path: Path):
+    """A map's own ini redefines a faction with only what the map changes; loaded into the
+    game it would replace the faction's whole definition."""
+    (tmp_path / "data" / "ini").mkdir(parents=True)
+    (tmp_path / "data" / "ini" / "playertemplate.ini").write_bytes(
+        b"PlayerTemplate FactionArnor\n    Side = Arnor\n    PlayableSide = Yes\nEnd\n"
+    )
+    (tmp_path / "maps" / "rhudaur").mkdir(parents=True)
+    (tmp_path / "maps" / "rhudaur" / "map.ini").write_bytes(
+        b"PlayerTemplate FactionArnor\n    StartMoney = 500\nEnd\nObject MapOnly\nEnd\n"
+    )
+
+    game, names = load_sources([("folder", str(tmp_path))], bases=False)
+    assert game.factions["FactionArnor"]._fields.get("Side") == "Arnor"
+    assert "MapOnly" not in names
+
+    _game, names = load_sources([("folder", str(tmp_path))], bases=False, maps=True)
+    assert "MapOnly" in names
+
+
 def test_save_and_load_sources_round_trip(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path))
     sources = [("folder", r"C:\data"), ("big", r"C:\mod.big")]
@@ -209,6 +232,27 @@ def test_load_sources_carries_base_layouts(tmp_path: Path):
     assert layout.citadel is None and layout.foundations == []
 
 
+def test_base_layouts_are_parsed_on_first_lookup_only(tmp_path: Path, monkeypatch):
+    """A load reads the `.bse` bytes but parses none: each layout is parsed when the graph
+    first asks for it, once."""
+    parsed: list[bytes] = []
+    monkeypatch.setattr(
+        bases_module, "_placed_templates", lambda data: parsed.append(data) or ["Keep"]
+    )
+    (tmp_path / "units.ini").write_bytes(b"Object Keep\n    KindOf = STRUCTURE CASTLE_KEEP\nEnd\n")
+    (tmp_path / "bases").mkdir()
+    (tmp_path / "bases" / "gondor_castle.bse").write_bytes(b"castle bytes")
+    (tmp_path / "bases" / "gondor_camp.bse").write_bytes(b"camp bytes")
+
+    game, _names = load_sources([("folder", str(tmp_path))])
+
+    assert parsed == []
+    assert sorted(game.base_layouts) == ["gondor_camp", "gondor_castle"]
+    assert game.base_layouts["gondor_castle"].citadel == "Keep"
+    assert game.base_layouts["gondor_castle"] is game.base_layouts["gondor_castle"]
+    assert parsed == [b"castle bytes"]
+
+
 def test_load_sources_without_bse_leaves_empty_table(tmp_path: Path):
     (tmp_path / "units.ini").write_bytes(b"Object Fighter\nEnd\n")
     game, _names = load_sources([("folder", str(tmp_path))])
@@ -216,10 +260,8 @@ def test_load_sources_without_bse_leaves_empty_table(tmp_path: Path):
 
 
 def test_load_sources_can_skip_base_layouts(tmp_path: Path):
-    """`bases=False` skips the sweep entirely - the ini still loads and no layout table is
-    attached at all, which is what separates "not read" from "read and empty". The sweep is
-    minutes of binary map parsing on a real mod, so a front end that never looks at layouts
-    (one that wants only object or science names, say) has to be able to opt out."""
+    """`bases=False` leaves the `.bse` files out - the ini still loads and no layout table is
+    attached at all, which is what separates "not read" from "read and empty"."""
     (tmp_path / "units.ini").write_bytes(b"Object Fighter\nEnd\n")
     (tmp_path / "bases").mkdir()
     (tmp_path / "bases" / "gondor_castle.bse").write_bytes(b"not a real bse")
@@ -438,6 +480,7 @@ CommandButton Command_Build
 End
 CommandButton Command_NoIcon
   Command = OBJECT_UPGRADE
+  Options = NONPRESSABLE
 End
 CommandButton Command_UnloadedIcon
   Command = SPECIAL_POWER
@@ -480,6 +523,12 @@ def test_command_button_images_pairs_buttons_with_mapped_images():
     assert entries[1]["image_names"] == []
     assert entries[3]["image"] == []  # MappedImage definition wasn't loaded
     assert entries[3]["image_names"] == ["Unloaded_Icon"]
+
+    # Each slot's ability frame: passive for a NONPRESSABLE button, active otherwise, and
+    # none for a slot whose button isn't loaded. Flattened rows carry it along.
+    assert [e["overlay"] for e in entries] == ["active", "passive", None, "active"]
+    rows = flatten_button_images(entries)
+    assert [r["overlay"] for r in rows] == ["active", "passive", None, "active"]
 
 
 PORTRAIT_FIXTURE = """
@@ -1395,6 +1444,63 @@ class TestFactionGraphSeeding:
         game = _vanilla_game()
         points = start_points(game, "VanillaSide", start_flags=("MyCastleFlagNW",))
         assert [p.flag for p in points] == ["MyCastleFlagNW"]
+
+
+CONSTRUCT_FIXTURE = """
+PlayerTemplate FactionPlots
+    PlayableSide = Yes
+    Side = PlotSide
+    StartingBuilding = PlotKeep
+End
+Object PlotKeep
+    Side = PlotSide
+    KindOf = STRUCTURE CASTLE_KEEP
+    CommandSet = PlotKeepCS
+End
+CommandSet PlotKeepCS
+    1 = Command_BuildPlotTower
+    2 = Command_BuildPlotGate
+End
+CommandButton Command_BuildPlotTower
+    Command = FOUNDATION_CONSTRUCT
+    Object = PlotTower
+End
+CommandButton Command_BuildPlotGate
+    Command = FOUNDATION_CONSTRUCT
+    Object = PlotGate
+End
+Object PlotGate
+    KindOf = STRUCTURE
+    CommandSet = PlotGateCS
+End
+CommandSet PlotGateCS
+    1 = Command_BuildPlotTowerAtGate
+End
+CommandButton Command_BuildPlotTowerAtGate
+    Command = FOUNDATION_CONSTRUCT
+    Object = PlotTower
+End
+Object PlotTower
+    KindOf = STRUCTURE
+End
+"""
+
+
+def test_structures_record_the_buttons_that_build_them():
+    game = Game()
+    result = parse(CONSTRUCT_FIXTURE, file="c.ini")
+    assert not result.diagnostics
+    game.load_document(result.document)
+
+    graph = build_faction_graph(game, find_faction(game, "PlotSide"))
+
+    # Built from two places: one edge each, also from the place walked after the tower.
+    assert graph.structures["PlotTower"].producers == [
+        Producer("PlotKeep", "Command_BuildPlotTower"),
+        Producer("PlotGate", "Command_BuildPlotTowerAtGate"),
+    ]
+    assert graph.structures["PlotGate"].producers == [Producer("PlotKeep", "Command_BuildPlotGate")]
+    assert graph.structures["PlotKeep"].producers == []  # seeded, not built
 
 
 def test_user_config_dir_lives_under_pysage(tmp_path, monkeypatch):

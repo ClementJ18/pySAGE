@@ -197,8 +197,10 @@ class Profile(ToDictMixin):
 
 @dataclass
 class Structure(ToDictMixin):
-    """A structure the faction can field, with what it produces. Listed once per object; its
-    producers are reachable from the leaf nodes' `Producer` edges."""
+    """A structure the faction can field, with what it produces. Listed once per object; what it
+    produces is reachable from the leaf nodes' `Producer` edges, and `producers` are the
+    structures whose construct buttons erect it: plots, foundations, other buildings. Empty for
+    a seeded citadel, foundation or prebuilt structure, and for one a builder unit erects."""
 
     name: str
     display: str
@@ -206,6 +208,7 @@ class Structure(ToDictMixin):
     description: str = ""
     variation: str | None = None  # the BuildVariations object its real command set/body came from
     profile: Profile | None = None
+    producers: list[Producer] = field(default_factory=list)
     trains_units: list[str] = field(default_factory=list)  # ProducedUnit names
     recruits_heroes: list[str] = field(default_factory=list)  # RecruitedHero names
     researches_upgrades: list[str] = field(default_factory=list)  # ResearchableUpgrade names

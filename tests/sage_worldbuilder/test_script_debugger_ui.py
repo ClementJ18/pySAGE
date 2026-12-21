@@ -714,7 +714,7 @@ def test_why_not_explains_a_script_the_game_evaluates(attached, monkeypatch):
     )
     debugger.poll_now()
     assert debugger.explanation is not None and debugger.explanation.passed is False
-    assert debugger.why_summary.text() == "False at frame 300: “True” failed."
+    assert debugger.why_summary.text() == "False at frame 300: “True.” failed."
 
 
 def test_clearing_the_watches_unhooks_them(attached):

@@ -17,6 +17,7 @@ from pathlib import Path
 
 from sage_ini import load_game
 from sage_ini.model.game import Game
+from sage_ini.model.inheritance import inherited_modules
 from sage_ini.model.state import (
     active_command_set_name,
     armor_scalar_bonus,
@@ -893,14 +894,7 @@ class Statics:
         parent chain.
         """
         obj = self._objects.get(template.lower())
-        for _ in range(_MAX_DEPTH):
-            if obj is None:
-                return False
-            if any(SLAVED == _module_name(m) for m in getattr(obj, "modules", ())):
-                return True
-            parent = getattr(obj, "parent_name", None)
-            obj = self._objects.get(str(parent).lower()) if parent else None
-        return False
+        return any(SLAVED == _module_name(m) for m in inherited_modules(obj))
 
     def spawns(self, template: str) -> tuple[str, ...]:
         """The templates a structure garrisons itself with - its `SpawnBehavior`'s payload.
@@ -913,24 +907,15 @@ class Statics:
         cached = self._spawns.get(key)
         if cached is not None:
             return cached
-        obj = self._objects.get(key)
-        found: tuple[str, ...] = ()
-        for _ in range(_MAX_DEPTH):
-            if obj is None:
-                break
-            declared = next(
-                (
-                    getattr(m, "fields", {}).get(SPAWN_TEMPLATE)
-                    for m in getattr(obj, "modules", ())
-                    if getattr(m, "fields", {}).get(SPAWN_TEMPLATE)
-                ),
-                None,
-            )
-            if declared:
-                found = tuple(str(declared).split())
-                break
-            parent = getattr(obj, "parent_name", None)
-            obj = self._objects.get(str(parent).lower()) if parent else None
+        declared = next(
+            (
+                getattr(m, "fields", {}).get(SPAWN_TEMPLATE)
+                for m in inherited_modules(self._objects.get(key))
+                if getattr(m, "fields", {}).get(SPAWN_TEMPLATE)
+            ),
+            None,
+        )
+        found = tuple(str(declared).split()) if declared else ()
         self._spawns[key] = found
         return found
 
@@ -991,10 +976,7 @@ class Statics:
         Read off the `HordeContain` module's `InitialPayload`, whose first token is the member
         template and whose second is the count (`GondorFighter GOOD_MEN_GIANT_HORDE_SIZE`).
         """
-        obj = self._objects.get(template.lower())
-        if obj is None:
-            return None
-        for module in getattr(obj, "modules", ()):
+        for module in inherited_modules(self._objects.get(template.lower())):
             declared = getattr(module, "fields", {}).get("InitialPayload")
             if declared:
                 tokens = str(declared).split()
@@ -1036,16 +1018,11 @@ class Statics:
         object.
         """
         obj = self._objects.get(template.lower())
-        for _ in range(_MAX_DEPTH):
-            if obj is None:
-                return None
-            for module in getattr(obj, "modules", ()) or ():
-                fields = getattr(module, "fields", {}) or {}
-                wanted = (ALTERNATE_FORMATION, MAIN_FORMATION, "InitialPayload")
-                if any(f in fields for f in wanted):
-                    return module
-            parent = getattr(obj, "parent_name", None)
-            obj = self._objects.get(str(parent).lower()) if parent else None
+        for module in inherited_modules(obj):
+            fields = getattr(module, "fields", {}) or {}
+            wanted = (ALTERNATE_FORMATION, MAIN_FORMATION, "InitialPayload")
+            if any(f in fields for f in wanted):
+                return module
         return None
 
     def formation_button(self, template: str, upgrades: Iterable[str] = ()) -> str:
@@ -1197,16 +1174,11 @@ class Statics:
         obj = self._objects.get(template.lower())
         sets = {self.command_set(template) or ""}
         current = obj
-        for _ in range(_MAX_DEPTH):
-            if current is None:
-                break
-            for module in getattr(current, "modules", ()):
-                if _module_name(module) == COMMAND_SET_UPGRADE:
-                    named = str(getattr(module, "fields", {}).get("CommandSet", "")).strip()
-                    if named:
-                        sets.add(named)
-            parent = getattr(current, "parent_name", None)
-            current = self._objects.get(str(parent).lower()) if parent else None
+        for module in inherited_modules(current):
+            if _module_name(module) == COMMAND_SET_UPGRADE:
+                named = str(getattr(module, "fields", {}).get("CommandSet", "")).strip()
+                if named:
+                    sets.add(named)
         found: set[str] = set()
         for name in sets:
             if not name:
@@ -1599,19 +1571,14 @@ class Statics:
             queue.append(member)
         for name in queue:
             obj = self._objects.get(name.lower())
-            for _ in range(_MAX_DEPTH):
-                if obj is None:
-                    break
-                for module in getattr(obj, "modules", ()):
-                    declared = _fields(module).get(CRUSHER_RESISTED)
-                    tokens = str(declared).split() if declared is not None else []
-                    if tokens:
-                        try:
-                            best = max(best, int(tokens[0].rstrip(";")))
-                        except ValueError:
-                            pass
-                parent = getattr(obj, "parent_name", None)
-                obj = self._objects.get(str(parent).lower()) if parent else None
+            for module in inherited_modules(obj):
+                declared = _fields(module).get(CRUSHER_RESISTED)
+                tokens = str(declared).split() if declared is not None else []
+                if tokens:
+                    try:
+                        best = max(best, int(tokens[0].rstrip(";")))
+                    except ValueError:
+                        pass
         return best
 
     def crushes(self, attacker: str, defender: str) -> bool:
@@ -1784,16 +1751,11 @@ class Statics:
         """
         found: list[str] = []
         current = self._objects.get(template.lower())
-        for _ in range(_MAX_DEPTH):
-            if current is None:
-                break
-            for module in getattr(current, "modules", ()) or ():
-                for key, value in (getattr(module, "fields", {}) or {}).items():
-                    if MODULE_OCL.lower() not in str(key).lower():
-                        continue
-                    found.extend(t for t in str(value).split() if t.lower() in self._ocls)
-            parent = getattr(current, "parent_name", None)
-            current = self._objects.get(str(parent).lower()) if parent else None
+        for module in inherited_modules(current):
+            for key, value in (getattr(module, "fields", {}) or {}).items():
+                if MODULE_OCL.lower() not in str(key).lower():
+                    continue
+                found.extend(t for t in str(value).split() if t.lower() in self._ocls)
         return tuple(dict.fromkeys(found))
 
     def spell_book_object(self, faction: str) -> str:
@@ -1867,15 +1829,10 @@ class Statics:
         """
         table: dict[str, object] = {}
         current = self._objects.get(book.lower())
-        for _ in range(_MAX_DEPTH):
-            if current is None:
-                break
-            for module in getattr(current, "modules", ()) or ():
-                named = str((getattr(module, "fields", {}) or {}).get("SpecialPowerTemplate", ""))
-                if named.strip():
-                    table.setdefault(named.strip().lower(), module)
-            parent = getattr(current, "parent_name", None)
-            current = self._objects.get(str(parent).lower()) if parent else None
+        for module in inherited_modules(current):
+            named = str((getattr(module, "fields", {}) or {}).get("SpecialPowerTemplate", ""))
+            if named.strip():
+                table.setdefault(named.strip().lower(), module)
         return table
 
     def _ability_modules(self, template: str) -> dict[str, _Merged]:
@@ -1898,23 +1855,18 @@ class Statics:
         table: dict[str, dict[str, object]] = {}
         sources: dict[str, list[object]] = {}
         current = self._objects.get(template.lower())
-        for _ in range(_MAX_DEPTH):
-            if current is None:
-                break
-            for module in getattr(current, "modules", ()) or ():
-                fields = getattr(module, "fields", {}) or {}
-                named = str(fields.get("SpecialPowerTemplate", "")).strip()
-                if not named:
-                    continue
-                key = named.lower()
-                merged = table.setdefault(key, {})
-                sources.setdefault(key, []).append(module)
-                for field, value in fields.items():
-                    # The child's own modules are walked first, so whatever it declared stands
-                    # and the parent only fills gaps - the same override the engine applies.
-                    merged.setdefault(field, value)
-            parent = getattr(current, "parent_name", None)
-            current = self._objects.get(str(parent).lower()) if parent else None
+        for module in inherited_modules(current):
+            fields = getattr(module, "fields", {}) or {}
+            named = str(fields.get("SpecialPowerTemplate", "")).strip()
+            if not named:
+                continue
+            key = named.lower()
+            merged = table.setdefault(key, {})
+            sources.setdefault(key, []).append(module)
+            for field, value in fields.items():
+                # The child's own modules are walked first, so whatever it declared stands
+                # and the parent only fills gaps - the same override the engine applies.
+                merged.setdefault(field, value)
         return {
             power: _Merged(fields, tuple(sources.get(power, ()))) for power, fields in table.items()
         }
@@ -2072,17 +2024,12 @@ class Statics:
         found: set[str] = set()
         for template in templates:
             current = self._objects.get(template.lower())
-            for _ in range(_MAX_DEPTH):
-                if current is None:
-                    break
-                for module in getattr(current, "modules", ()) or ():
-                    for key, value in (getattr(module, "fields", {}) or {}).items():
-                        lowered = str(key).lower()
-                        if "filter" not in lowered and "affects" not in lowered:
-                            continue
-                        found.update(self._expand_filter(str(value).split()))
-                parent = getattr(current, "parent_name", None)
-                current = self._objects.get(str(parent).lower()) if parent else None
+            for module in inherited_modules(current):
+                for key, value in (getattr(module, "fields", {}) or {}).items():
+                    lowered = str(key).lower()
+                    if "filter" not in lowered and "affects" not in lowered:
+                        continue
+                    found.update(self._expand_filter(str(value).split()))
         return frozenset(found)
 
     def granted_upgrades(
@@ -2112,13 +2059,8 @@ class Statics:
             read(getattr(module, "fields", {}))
         for template in templates:
             current = self._objects.get(str(template).lower())
-            for _ in range(_MAX_DEPTH):
-                if current is None:
-                    break
-                for behaviour in getattr(current, "modules", ()) or ():
-                    read(getattr(behaviour, "fields", {}))
-                parent = getattr(current, "parent_name", None)
-                current = self._objects.get(str(parent).lower()) if parent else None
+            for behaviour in inherited_modules(current):
+                read(getattr(behaviour, "fields", {}))
         # A worklist rather than a loop over the set, because reading a nugget can name another
         # weapon - a projectile's `WarheadTemplateName` is where the effect usually is, and the
         # modifier can sit one hop further along than the weapon the module named.

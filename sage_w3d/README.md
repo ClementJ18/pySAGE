@@ -66,7 +66,7 @@ sage-w3d info <w3d>          # one line per top-level chunk
 sage-w3d tree <w3d>          # the full chunk tree
 sage-w3d json <w3d> [--out FILE] [--compact]
 sage-w3d check <path>        # file or directory: round trip + diagnostics
-sage-w3d view <w3d> [--art DIR ...] [--anim FILE]   # the viewer (needs [w3d-view])
+sage-w3d view <w3d> [--art DIR ...] [--anim FILE]   # open one file in the viewer (needs [w3d-view])
 ```
 
 ## Rendering
@@ -108,4 +108,25 @@ world(pivot, f) = world(parent, f) . T(rest_t) . R(rest_q) . T(anim_t(f)) . R(an
 
 `W3DViewport.set_pose(pose)` skins meshes on the CPU each frame (`None` restores the rest pose), and
 `PlaybackController(viewport)` drives playback (`play`, `pause`, `set_frame`, a `frame_changed`
-signal). `sage-w3d view --anim FILE` plays with Space to toggle.
+signal, a `speed` factor and `loop`).
+
+## Viewer
+
+`sage-w3d-viewer [FILE ...]` (or `python -m sage_w3d.viewer`) is a desktop viewer laid out like the
+original W3D Viewer: a tree of everything the open files hold (materials, textures, meshes,
+skeletons, H-LODs, collision boxes; each H-LOD and skeleton lists the animations that play on it)
+beside the viewport, which shows the polygon count and the animation frame in its corners.
+
+- Files stay open together, so a model and its animation files can be loaded side by side;
+  drop files on the window or use File > Open (`.w3d`, `.dds`, `.tga`).
+- A model's skeleton and textures are looked up in its folder, the `art` folder above it, then
+  the folders and `.big` archives under File > Asset sources (Add game folder adds a game's
+  `w3d`/`textures` archives). The first time a model on a skeleton is shown, the skeleton's
+  animation files (named after it: `xx_skl` -> `xx_*.w3d`) are found and listed.
+- Animation: play/pause (Space), step (`,` `.`), scrub, loop and speed. Hierarchy > Show bones
+  (B) draws the posed skeleton; View > Wireframe (W); Lighting, Camera and Background menus;
+  File > Save screenshot.
+
+`viewer/library.py` (`AssetLibrary`, `ArtSources`) is the Qt-free part, tested without a
+display; `viewer/window.py` is the window. Settings are kept in the per-user `sage_w3d_viewer`
+config folder.

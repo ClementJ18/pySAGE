@@ -45,6 +45,8 @@ class _ProcessEntry(ctypes.Structure):
 
 def _process_table() -> dict[int, tuple[int, str]]:
     """`{pid: (parent pid, exe name)}` for every running process."""
+    if sys.platform != "win32":
+        raise RuntimeError(f"process inspection needs Windows; this is {sys.platform}")
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     snapshot = kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
@@ -62,6 +64,8 @@ def _process_table() -> dict[int, tuple[int, str]]:
 
 
 def _image_path(pid: int) -> str | None:
+    if sys.platform != "win32":
+        raise RuntimeError(f"process inspection needs Windows; this is {sys.platform}")
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.OpenProcess.restype = wintypes.HANDLE
     handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)

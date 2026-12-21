@@ -14,7 +14,7 @@ from sage_ini.model.behaviors import (
     ToggleMountedSpecialAbilityUpdate,
 )
 from sage_ini.model.state import command_set_names, levels_for_names
-from sage_utils.views.base import upgrade_names
+from sage_utils.views.base import all_modules, upgrade_names
 from sage_utils.views.text import display_name, localize, upgrade_label
 
 __all__ = [
@@ -85,19 +85,8 @@ def _raw_token(block, name: str) -> str | None:
 
 
 def effective_modules(obj):
-    """The behavior modules `obj` actually runs: its own, then each parent's whose ModuleTag
-    no nearer template redeclares (a ChildObject replaces a parent module by reusing its tag)."""
-    seen: set[str] = set()
-    owner = obj
-    while owner is not None:
-        for module in getattr(owner, "modules", ()):
-            tag = getattr(module, "tag", None)
-            if tag:
-                if tag in seen:
-                    continue
-                seen.add(tag)
-            yield module
-        owner = getattr(owner, "parent", None)
+    """The behavior modules `obj` actually runs, its own first (`sage_utils.views.all_modules`)."""
+    return all_modules(obj)
 
 
 def _set_buttons(game, set_name: str) -> list[str]:

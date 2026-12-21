@@ -59,11 +59,11 @@ def condition(name: str):
 def map_with_scripts() -> Map:
     map = Map()
     script = new_script("Intro")
-    script.or_conditions[0].conditions.append(new_item(condition("NAMED_NOT_DESTROYED")))
+    script.or_conditions[0].conditions = [new_item(condition("NAMED_NOT_DESTROYED"))]
     move = new_item(action("MOVE_NAMED_UNIT_TO"))
     move.arguments[0].string_value = "Gandalf"
     move.arguments[1].string_value = "Gate"
-    script.actions_if_true.append(move)
+    script.actions_if_true = [move]
     group = new_group("Act One")
     group.items.append(script)
     map.player_scripts_list = PlayerScriptsList(
@@ -73,6 +73,16 @@ def map_with_scripts() -> Map:
         end_pos=0,
     )
     return map
+
+
+def test_new_script_runs_once_doing_nothing():
+    script = new_script("Intro")
+    assert script.deactivate_upon_success
+    assert [[c.internal_name[2] for c in o.conditions] for o in script.or_conditions] == [
+        ["CONDITION_TRUE"]
+    ]
+    assert [a.internal_name[2] for a in script.actions_if_true] == ["NO_OP"]
+    assert script.actions_if_false == []
 
 
 def test_new_items_follow_their_templates():
