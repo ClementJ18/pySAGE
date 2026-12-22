@@ -237,7 +237,51 @@ A frame-by-frame model of the scheduler gives these deltas per frame:
 | before the draw | +49, −16, … | +16, +17, … (33 per logic frame) |
 | after the setter | 33, 17, … | 0, 33, … (stock exactly) |
 
-## 6. Still open
+## 6. Projectiles vanish short of the target
+
+**Symptom:** arrows go out before they reach what they hit, most visibly burning (upgraded) ones.
+
+**A projectile is removed in `GameLogic::update(5)`.** `BezierProjectileBehavior` (module vtable
+`0x00C58604`) keeps one path point per logic step in the vector at `+0x44`/`+0x48` and the next index
+at `+0x70`. Its update (`0x0085F28A`) moves the object to `path[index]` and increments. On the step
+after the last point, `index >= count` leads to the detonation at `0x0085F08A`: it fires the weapon at
+the object's position, hides the drawable (`0x006718FB`), destroys the object and sets `+0x80`. The
+module's update phase (vtable `+0x30`, `0x0064DFDA`) is 2, and the lists of phases 1 and 2 run in
+sub-call 5; the destroyed objects are deleted later in the same call (`0x0062A2C9`).
+
+**The picture is a step behind.** `GameLogic::update(1)` copies each object's previous and current
+transform into its drawable (`0x0062E926` -> `0x00674B1F`), and draws interpolate between them by the
+alpha. When sub-call 5 removes the projectile, it has been drawn only as far along its last segment
+as the alpha is:
+
+| who runs sub-call 5 | alpha of the last draw | flight missing |
+|---|---|---|
+| the engine, in its fifth frame | about 0.6 | about 0.4 of a step |
+| the accelerator's `logicspread`, as soon as the calls before it are done | 0.2 or less in a battle | 0.8 of a step or more |
+
+So stock has the fault too, and `logicspread` makes it worse. In a network game the step clock
+(`NetSmooth`) draws another 0.12 of a step behind. `logicspread` leaves steps under 2 ms alone, so a
+nearly empty map shows only the stock gap.
+
+**The fix** is in the accelerator (`aotr_projectile.inc`, `[Engine] ProjectileArrival`). Each drawn
+frame it places the projectile along its own path, so that it is on the last point in the last
+picture before the update that removes it. It writes only the drawable's interpolation copy
+(`+0x3AC`, `+0x3DC`, the curve points `+0x40C`..`+0x43B`) and marks the cached transform
+(`+0x244`) stale. The simulation and the time of the hit do not change.
+
+Status: the timing rule is unit-tested, and the placement code was run under Unicorn against
+Edain's `game.dat` through the engine's own `0x006765B9` and `0x00676711` (60 units a step):
+
+| schedule | short of the target before | after |
+|---|---|---|
+| stock | 14.6 | 0.0 |
+| spread | 43.2 | 0.0 |
+| spread, heavier step | 57.8 | 0.0 |
+
+Not yet built with MSVC or played. A projectile stopped in flight by a collision (`0x0085FDB7`) can
+still go out up to a step short, because that end is not known beforehand.
+
+## 7. Still open
 
 - **The last two readers of the frame length**, `0x0044B8DD` (`add`) and `0x0044B911` (`mov`),
   are not camera code and are left as they are; what they time is not established.
