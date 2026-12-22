@@ -126,6 +126,10 @@ class TestCompiledProperties:
         assert "objectExperienceLevel" not in self._properties()
         assert self._properties(level=7)["objectExperienceLevel"] == 7
 
+    def test_a_stance_is_written_only_when_one_is_given(self):
+        assert "objectInitialStance" not in self._properties()
+        assert self._properties(stance=3)["objectInitialStance"] == 3
+
     def test_upgrades_are_space_separated_with_the_trailing_space(self):
         """Shipped maps write `'Upgrade_A Upgrade_B '`; the trailing space is not an accident and
         the engine's parser is what decides that, not us."""

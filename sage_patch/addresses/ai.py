@@ -1029,18 +1029,19 @@ ATTACK_APPROACH_UPDATE_INTERNAL_BYTES = bytes.fromhex("558bec83ec2c568bf18b")
 ATTACK_APPROACH_COMPUTE_PATH = 0x00749A3E
 ATTACK_APPROACH_COMPUTE_PATH_BYTES = bytes.fromhex("558bec83ec24803d8591")
 #: The state's goal position, handed to the pathfinder. `computePath` fills it with the victim's
-#: own position and never pulls it back by the weapon's range.
+#: own position; the attack-path search picks the firing cell.
 ATTACK_APPROACH_GOAL_POS_OFFSET = 0x20
 #: The state byte that permits it to end because the target is in range. `updateInternal` derives
 #: it from `AI_GOAL_IS_OBJECT_OFFSET` every frame, forces it on while the unit is blocked, and
 #: forces it off for a `MeleeWeapon`.
 ATTACK_APPROACH_MAY_STOP_OFFSET = 0x6E
 # The `sete` that derives it: `cmp byte [edi+0x3b2], 0` / `sete al` / the blocked-wait override /
-# `mov [esi+0x6e], al`. An object goal makes `al` zero, which is what strands a ranged unit on top
-# of its target.
+# `mov [esi+0x6e], al`. An attack path makes `al` zero, so the unit walks to the firing cell the
+# search picked, however far inside its range that is.
 ATTACK_APPROACH_MAY_STOP_GATE = 0x00749D83
 ATTACK_APPROACH_MAY_STOP_GATE_BYTES = bytes.fromhex("80bfb2030000000f94c0807e710088466e")
-#: `AIUpdateInterface`'s flag for what the current move goal is: 1 an object, 0 a position. Written
+#: `AIUpdateInterface`'s flag for what the current move goal is: 1 an object (the path comes from
+#: the attack-path search, `docs/ranged-approach-overshoot.md`), 0 a position. Written
 #: by both setters below, read at 0x00669049 and 0x00749D83.
 AI_GOAL_IS_OBJECT_OFFSET = 0x3B2
 #: `AIUpdateInterface`'s goal position (`Coord3D`), written by `AI_SET_GOAL_OBJECT` and

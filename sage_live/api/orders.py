@@ -361,7 +361,8 @@ def sacrifice(player: int, target_id: int) -> Order:
 def set_stance(player: int, stance: int) -> Order:
     """Change the selected unit's stance.
 
-    The ini never states the integers, so they are empirical: **3 = Aggressive** (seen on a
-    hero). 2 is the corpus's most common value and is probably `Battle`, the default.
+    The integers index the engine's stance name table (0x00C53660, whose first entry is
+    `Uninitialized`): 1 = Battle, 2 = Aggressive, 3 = HoldGround, 4 = Porcupine,
+    5 = HoldGroundMoving.
     """
     return Order(player, OrderType.CHANGE_STANCE, [_int(stance)])

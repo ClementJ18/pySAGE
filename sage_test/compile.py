@@ -75,7 +75,7 @@ def placement_properties(
     if owner is not None:
         properties["originalOwner"] = _prop("originalOwner", AssetPropertyType.AsciiString, owner)
 
-    # The three that only appear when they say something. A level or an upgrade list on an
+    # The ones that only appear when they say something. A level or an upgrade list on an
     # object that has neither is noise the editor would not have written.
     if placement.level is not None:
         properties["objectExperienceLevel"] = _prop(
@@ -86,6 +86,10 @@ def placement_properties(
         value = "".join(f"{upgrade} " for upgrade in placement.upgrades)
         properties["objectUpgradesList"] = _prop(
             "objectUpgradesList", AssetPropertyType.AsciiString, value
+        )
+    if placement.stance is not None:
+        properties["objectInitialStance"] = _prop(
+            "objectInitialStance", AssetPropertyType.Integer, placement.stance
         )
     if placement.name is not None:
         properties["objectName"] = _prop(

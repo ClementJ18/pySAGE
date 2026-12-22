@@ -305,6 +305,8 @@ __all__ = [
     "HORDE_PAYLOAD_LOOKUP",
     "HORDE_PAYLOAD_LOOKUP_ENTRY",
     "INACTIVE_BODY_ATTEMPT_HEALING",
+    "KINDOF_ARCHER_BIT",
+    "KINDOF_ARCHER_BYTE",
     "KINDOF_ARMY_SUMMARY_BIT",
     "KINDOF_ARMY_SUMMARY_BYTE",
     "KINDOF_BASE_SITE",
@@ -1128,6 +1130,9 @@ THING_FACTORY_ID_SWAP_RESUME = 0x006D113D
 #: harvest requires it, and so does the engine's own ledger walk at `0x0078100E`.
 KINDOF_ARMY_SUMMARY_BYTE = 0x118
 KINDOF_ARMY_SUMMARY_BIT = 0x01
+#: `KindOf ARCHER` is index 133 - bit `0x20` of KindOf byte `+0x10`, `template + 0x118`.
+KINDOF_ARCHER_BYTE = 0x118
+KINDOF_ARCHER_BIT = 0x20
 #: The third of `LIVING_WORLD_BATTLE_HARVEST`'s per-object filters (`0x00811EA2`): bit 0 set
 #: disqualifies an object from an army. `Object+0x458` is a bitfield whose bits `0x02`, `0x04`,
 #: `0x08` and `0x10` each have a setter; **bit 0 has none** - the only writes that reach it are the

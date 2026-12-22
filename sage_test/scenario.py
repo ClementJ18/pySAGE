@@ -71,6 +71,9 @@ class Placement:
     #: `objectIndestructible`, WorldBuilder's "Indestructible" box: the object takes no fatal
     #: damage.
     indestructible: bool = False
+    #: `objectInitialStance`: 1 Battle, 2 Aggressive, 3 HoldGround, the engine's own numbering
+    #: (`sage_live.api.orders.set_stance`). None leaves the unit its default.
+    stance: int | None = None
     #: `objectName`, the WorldBuilder label. Scripts address objects by this; tests do not need
     #: it, but a scenario that wants to be openable in WorldBuilder does.
     name: str | None = None

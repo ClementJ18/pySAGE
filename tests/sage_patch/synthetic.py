@@ -2331,9 +2331,9 @@ def ranged_stand_off_image() -> bytearray:
     it, the two range exits it unblocks and `computePath`'s `call setGoalObject` sit within two
     pages of each other, and the `setGoalObject` stamp that makes the flag one is a megabyte below.
     Everything not planted reads as zero, so a patch aimed one instruction to either side of the
-    three-byte `sete` would find nothing there.
+    hook would find nothing there.
     """
-    return _sparse_image({rso.MAY_STOP_SETE_VA: rso.STOCK_BYTES, **rso.ANCHORS})
+    return _sparse_image({rso.HOOK_VA: rso.HOOK_BYTES, **rso.ANCHORS})
 
 
 def summon_carryover_image() -> bytearray:
